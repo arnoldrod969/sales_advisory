@@ -514,7 +514,8 @@ class ConseilEffectue(models.Model):
         ]
 
     def __str__(self):
-        return f'{self.point_de_vente} — {self.date_conseil:%d/%m/%Y %H:%M}'
+        # date_conseil est stockée en UTC : l'afficher à l'heure locale (Yaoundé)
+        return f'{self.point_de_vente} — {timezone.localtime(self.date_conseil):%d/%m/%Y %H:%M}'
 
     @property
     def numero_bc(self):

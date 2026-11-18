@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone as dt_timezone
 
 from django.contrib.auth.models import Group, Permission, User
 from django.core.exceptions import ValidationError
@@ -47,6 +48,14 @@ class ClasseSocialeCodeTests(TestCase):
         ClasseSociale.objects.create(code='A', libelle='Économique')
         with self.assertRaises(IntegrityError):
             ClasseSociale.objects.create(code='A', libelle='Autre')
+
+
+class ConseilEffectueStrTests(TestCase):
+    def test_libelle_a_l_heure_locale(self):
+        conseil = ConseilEffectue.objects.create(point_de_vente=PointDeVente.objects.create(nom='Mokolo'))
+        # 15:15 UTC = 16:15 à Yaoundé (Africa/Douala, UTC+1)
+        conseil.date_conseil = datetime(2026, 11, 18, 15, 15, tzinfo=dt_timezone.utc)
+        self.assertEqual(str(conseil), 'Mokolo (Yaoundé) — 18/11/2026 16:15')
 
 
 class CaisseTests(TestCase):
