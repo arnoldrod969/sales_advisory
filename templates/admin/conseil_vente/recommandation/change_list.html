@@ -4,5 +4,10 @@
   <li>
     <a href="{% url 'admin:conseil_vente_recommandation_affectation_multiple' %}">Affectation multiple</a>
   </li>
+  {% if peut_saisir_alternatives %}
+    <li>
+      <a href="{% url 'admin:conseil_vente_alternativerecommandation_saisie_masse' %}">Saisie des alternatives</a>
+    </li>
+  {% endif %}
   {{ block.super }}
 {% endblock %}

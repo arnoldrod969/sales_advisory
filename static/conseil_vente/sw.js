@@ -4,8 +4,9 @@
  *             Network First pour les API Django.
  */
 
-const CACHE_NAME     = 'jd-conseil-v1';
-const CACHE_API_NAME = 'jd-api-v1';
+// v2 : produits indisponibles (alternatives dans api/recommandations/, nouvelle interface vendeur)
+const CACHE_NAME     = 'jd-conseil-v2';
+const CACHE_API_NAME = 'jd-api-v2';
 
 // Assets à précacher au moment de l'installation
 const ASSETS_STATIQUES = [

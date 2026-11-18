@@ -1,0 +1,679 @@
+{% extends "admin/base_site.html" %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .jd-toolbar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+      padding: 20px;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+    }
+    .jd-field label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .jd-field select,
+    .jd-field input {
+      width: 100%;
+      min-height: 50px;
+      padding: 12px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      line-height: 1.4;
+      background: #fff;
+      color: #0f172a;
+      box-sizing: border-box;
+    }
+    .jd-field select {
+      appearance: auto;
+      font-weight: 600;
+    }
+    .jd-field select:focus,
+    .jd-field input:focus {
+      outline: 0;
+      border-color: #417690;
+      box-shadow: 0 0 0 3px rgba(65, 118, 144, .15);
+    }
+    .jd-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 12px;
+    }
+    .jd-summary {
+      margin-bottom: 20px;
+      padding: 16px 18px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      line-height: 1.7;
+    }
+    .jd-summary strong {
+      color: #0f172a;
+    }
+    .jd-empty {
+      padding: 28px;
+      text-align: center;
+      color: #64748b;
+      background: #fff;
+      border: 1px dashed #cbd5e1;
+      border-radius: 12px;
+    }
+    .jd-reco {
+      margin-bottom: 16px;
+      padding: 16px;
+      background: #fff;
+      border: 1px solid #dbe2ea;
+      border-radius: 14px;
+    }
+    .jd-reco.has-errors {
+      border-color: #dc3545;
+    }
+    .jd-reco-head {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .jd-thumb {
+      flex: 0 0 64px;
+      width: 64px;
+      height: 64px;
+      border-radius: 10px;
+      background: #f8fafc;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #64748b;
+      font-size: 12px;
+      text-align: center;
+    }
+    .jd-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .jd-reco-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .jd-meta {
+      font-size: 12px;
+      color: #64748b;
+    }
+    .jd-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: #0f172a;
+      line-height: 1.35;
+    }
+    .jd-price {
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .jd-count-badge {
+      flex: 0 0 auto;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #d4edda;
+      color: #155724;
+    }
+    .jd-count-badge.vide {
+      background: #fff3cd;
+      color: #856404;
+    }
+    .jd-alt-list {
+      list-style: none;
+      margin: 0 0 10px;
+      padding: 0;
+    }
+    .jd-alt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      margin: 0 0 6px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      background: #f8fafc;
+    }
+    .jd-alt.nouvelle {
+      border-color: #1d4ed8;
+      background: #eef5ff;
+    }
+    .jd-alt.inactive {
+      opacity: .7;
+    }
+    .jd-rang {
+      flex: 0 0 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #417690;
+      color: #fff;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+    .jd-alt-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .jd-alt-info .jd-title {
+      font-weight: 600;
+    }
+    .jd-alt-tools {
+      display: flex;
+      gap: 6px;
+    }
+    .jd-alt-tools button {
+      min-width: 36px;
+      min-height: 36px;
+      padding: 4px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+      color: #0f172a;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .jd-alt-tools button:hover:not(:disabled) {
+      border-color: #417690;
+    }
+    .jd-alt-tools button:disabled {
+      opacity: .35;
+      cursor: default;
+    }
+    .jd-alt-tools .jd-retirer {
+      color: #b91c1c;
+    }
+    .jd-tag {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #e2e3e5;
+      color: #383d41;
+    }
+    .jd-tag.nouvelle {
+      background: #cce5ff;
+      color: #004085;
+    }
+    .jd-alt-vide {
+      margin: 0 0 10px;
+      color: #856404;
+      font-size: 13px;
+    }
+    .jd-ajout {
+      position: relative;
+    }
+    .jd-ajout input[type="search"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+    .jd-ajout input[type="search"]:focus {
+      outline: 0;
+      border-color: #417690;
+      box-shadow: 0 0 0 3px rgba(65, 118, 144, .15);
+    }
+    .jd-ajout input[type="search"]:disabled {
+      background: #f1f5f9;
+    }
+    .jd-resultats {
+      margin: 6px 0 0;
+      padding: 0;
+      list-style: none;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      max-height: 300px;
+      overflow-y: auto;
+      background: #fff;
+    }
+    .jd-resultats:empty {
+      display: none;
+    }
+    .jd-resultats button {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 12px;
+      border: 0;
+      border-bottom: 1px solid #f1f5f9;
+      background: #fff;
+      text-align: left;
+      cursor: pointer;
+      font-size: 13px;
+      color: #0f172a;
+    }
+    .jd-resultats button:hover,
+    .jd-resultats button:focus {
+      background: #eef5ff;
+      outline: 0;
+    }
+    .jd-resultats .jd-aucun {
+      padding: 10px 12px;
+      color: #64748b;
+      font-size: 13px;
+    }
+    .jd-limite {
+      margin: 6px 0 0;
+      font-size: 12px;
+      color: #64748b;
+    }
+    .jd-reco .errorlist {
+      margin: 0 0 10px;
+    }
+    .jd-footerbar {
+      position: sticky;
+      bottom: 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      padding: 14px 16px;
+      background: rgba(255,255,255,.96);
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+    }
+    .jd-modif {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .jd-modif.en-attente {
+      color: #b45309;
+    }
+    @media (max-width: 900px) {
+      .jd-alt {
+        flex-wrap: wrap;
+      }
+      .jd-footerbar {
+        flex-direction: column;
+        align-items: stretch;
+      }
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <h1>{{ title }}</h1>
+
+  <form method="get" class="jd-toolbar">
+    <div class="jd-field">
+      <label for="id_problematique_id">Problématique</label>
+      <select name="problematique_id" id="id_problematique_id" required>
+        <option value="">Choisir…</option>
+        {% for pb in problematiques %}
+          <option value="{{ pb.id }}"{% if problematique_id == pb.id|stringformat:'s' %} selected{% endif %}>{{ pb.libelle }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="jd-field">
+      <label for="id_classe_sociale_id">Classe sociale</label>
+      <select name="classe_sociale_id" id="id_classe_sociale_id" required>
+        <option value="">Choisir…</option>
+        {% for cs in classes_sociales %}
+          <option value="{{ cs.id }}"{% if classe_sociale_id == cs.id|stringformat:'s' %} selected{% endif %}>{{ cs.libelle }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="jd-actions">
+      <button type="submit" class="default">Charger les produits</button>
+      <a href="{% url 'admin:conseil_vente_alternativerecommandation_changelist' %}" class="button">Retour à la liste</a>
+      <a href="{{ url_sans_alternative_global }}" class="button">Tous les produits sans alternative</a>
+    </div>
+  </form>
+
+  {% if problematique and classe_sociale %}
+    <div class="jd-summary">
+      <strong>Combinaison active :</strong> {{ problematique.libelle }} × {{ classe_sociale.libelle }}
+      <br>
+      {{ lignes|length }} produit(s) recommandé(s),
+      <strong>{{ nb_sans_alternative }}</strong> sans alternative
+      {% if nb_sans_alternative %}— <a href="{{ url_sans_alternative }}">voir la liste de contrôle</a>{% endif %}
+      <br>
+      {% if nb_max %}
+        Maximum fixé dans les paramètres : <strong>{{ nb_max }}</strong> alternative(s) par produit.
+      {% else %}
+        Aucun maximum fixé dans les paramètres.
+      {% endif %}
+      La première alternative de la liste est proposée en premier en boutique.
+      {% if not peut_supprimer %}
+        <br>Vous pouvez ajouter et réordonner des alternatives, mais pas retirer celles déjà enregistrées.
+      {% endif %}
+    </div>
+
+    {% if lignes %}
+      <form method="post" id="saisie-alternatives-form" data-nb-max="{{ nb_max|default:'' }}" data-peut-supprimer="{{ peut_supprimer|yesno:'1,0' }}">
+        {% csrf_token %}
+        <input type="hidden" name="problematique_id" value="{{ problematique_id }}">
+        <input type="hidden" name="classe_sociale_id" value="{{ classe_sociale_id }}">
+
+        {% for ligne in lignes %}
+          <section class="jd-reco{% if ligne.erreurs %} has-errors{% endif %}" data-reco="{{ ligne.recommandation.id }}">
+            <input type="hidden" name="recommandation_ids" value="{{ ligne.recommandation.id }}">
+            <div class="jd-reco-head">
+              <div class="jd-thumb">
+                {% if ligne.image_url %}
+                  <img src="{{ ligne.image_url }}" alt="">
+                {% else %}
+                  Aucune image
+                {% endif %}
+              </div>
+              <div class="jd-reco-info">
+                <div class="jd-meta">Produit recommandé n° {{ forloop.counter }} · {{ ligne.article.ref_nirgescom }}</div>
+                <div class="jd-title">{{ ligne.article.designation }}</div>
+                <div class="jd-price">{{ ligne.prix_detail }} FCFA</div>
+              </div>
+              <span class="jd-count-badge" data-role="compteur"></span>
+            </div>
+
+            {% if ligne.erreurs %}
+              <ul class="errorlist">
+                {% for erreur in ligne.erreurs %}<li>{{ erreur }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+
+            <ol class="jd-alt-list" data-role="liste">
+              {% for alt in ligne.alternatives %}
+                <li class="jd-alt{% if not alt.existante %} nouvelle{% endif %}{% if not alt.actif %} inactive{% endif %}" data-id="{{ alt.id }}" data-existante="{{ alt.existante|yesno:'1,0' }}">
+                  <input type="hidden" name="alternatives_{{ ligne.recommandation.id }}" value="{{ alt.id }}">
+                  <span class="jd-rang" data-role="rang"></span>
+                  <div class="jd-alt-info">
+                    <div class="jd-title">
+                      {{ alt.designation }}
+                      {% if not alt.actif %}<span class="jd-tag">Inactif, non proposé</span>{% endif %}
+                      {% if not alt.existante %}<span class="jd-tag nouvelle">Non enregistrée</span>{% endif %}
+                    </div>
+                    <div class="jd-meta">{{ alt.ref_nirgescom }} · {{ alt.prix_detail }} FCFA</div>
+                  </div>
+                  <div class="jd-alt-tools">
+                    <button type="button" data-action="monter" title="Monter" aria-label="Monter">↑</button>
+                    <button type="button" data-action="descendre" title="Descendre" aria-label="Descendre">↓</button>
+                    <button type="button" class="jd-retirer" data-action="retirer">Retirer</button>
+                  </div>
+                </li>
+              {% endfor %}
+            </ol>
+            <p class="jd-alt-vide" data-role="vide">Aucune alternative : si ce produit manque, la vendeuse ne pourra que le retirer.</p>
+
+            <div class="jd-ajout">
+              <label class="visually-hidden" for="recherche-{{ ligne.recommandation.id }}">Ajouter une alternative</label>
+              <input type="search" id="recherche-{{ ligne.recommandation.id }}" data-role="recherche" autocomplete="off"
+                     placeholder="Ajouter une alternative : désignation ou référence…">
+              <ul class="jd-resultats" data-role="resultats"></ul>
+              <p class="jd-limite" data-role="limite" hidden>Maximum atteint pour ce produit.</p>
+            </div>
+          </section>
+        {% endfor %}
+
+        <div class="jd-footerbar">
+          <div class="jd-modif" id="etat-modifications">Aucune modification en cours.</div>
+          <div class="jd-actions">
+            <a href="?problematique_id={{ problematique_id }}&amp;classe_sociale_id={{ classe_sociale_id }}" class="button">Annuler les modifications</a>
+            <button type="submit" class="default">Enregistrer les alternatives</button>
+          </div>
+        </div>
+      </form>
+      {{ catalogue|json_script:"catalogue-alternatives" }}
+    {% else %}
+      <div class="jd-empty">
+        Aucun produit recommandé pour cette combinaison. Ajoutez d'abord des produits via
+        l'affectation multiple des recommandations.
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="jd-empty">
+      Choisissez d'abord une problématique et une classe sociale pour afficher leurs produits recommandés.
+    </div>
+  {% endif %}
+
+  <script>
+    (function() {
+      const form = document.getElementById('saisie-alternatives-form');
+      if (!form) {
+        return;
+      }
+
+      const nbMax = Number(form.dataset.nbMax || 0) || null;
+      const peutSupprimer = form.dataset.peutSupprimer === '1';
+      const catalogue = JSON.parse(document.getElementById('catalogue-alternatives').textContent);
+      const etatModifications = document.getElementById('etat-modifications');
+      const MAX_RESULTATS = 15;
+      let modifie = false;
+
+      function normaliser(texte) {
+        return (texte || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+      }
+
+      catalogue.forEach((article) => {
+        article.recherche = normaliser(`${article.designation} ${article.ref} ${article.sous_famille}`);
+      });
+
+      function marquerModifie() {
+        modifie = true;
+        etatModifications.textContent = 'Modifications non enregistrées.';
+        etatModifications.classList.add('en-attente');
+      }
+
+      function creerAlternative(recoId, article) {
+        const li = document.createElement('li');
+        li.className = 'jd-alt nouvelle';
+        li.dataset.id = article.id;
+        li.dataset.existante = '0';
+
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = `alternatives_${recoId}`;
+        input.value = article.id;
+
+        const rang = document.createElement('span');
+        rang.className = 'jd-rang';
+        rang.dataset.role = 'rang';
+
+        const info = document.createElement('div');
+        info.className = 'jd-alt-info';
+        const titre = document.createElement('div');
+        titre.className = 'jd-title';
+        titre.textContent = article.designation + ' ';
+        const tag = document.createElement('span');
+        tag.className = 'jd-tag nouvelle';
+        tag.textContent = 'Non enregistrée';
+        titre.appendChild(tag);
+        const meta = document.createElement('div');
+        meta.className = 'jd-meta';
+        meta.textContent = `${article.ref} · ${article.prix} FCFA`;
+        info.append(titre, meta);
+
+        const outils = document.createElement('div');
+        outils.className = 'jd-alt-tools';
+        [['monter', '↑', 'Monter'], ['descendre', '↓', 'Descendre'], ['retirer', 'Retirer', null]].forEach(([action, texte, aria]) => {
+          const bouton = document.createElement('button');
+          bouton.type = 'button';
+          bouton.dataset.action = action;
+          bouton.textContent = texte;
+          if (aria) {
+            bouton.title = aria;
+            bouton.setAttribute('aria-label', aria);
+          } else {
+            bouton.className = 'jd-retirer';
+          }
+          outils.appendChild(bouton);
+        });
+
+        li.append(input, rang, info, outils);
+        return li;
+      }
+
+      function initialiserBloc(bloc) {
+        const recoId = bloc.dataset.reco;
+        const liste = bloc.querySelector('[data-role="liste"]');
+        const vide = bloc.querySelector('[data-role="vide"]');
+        const compteur = bloc.querySelector('[data-role="compteur"]');
+        const recherche = bloc.querySelector('[data-role="recherche"]');
+        const resultats = bloc.querySelector('[data-role="resultats"]');
+        const limite = bloc.querySelector('[data-role="limite"]');
+
+        function idsChoisis() {
+          return new Set(Array.from(liste.children).map((li) => li.dataset.id));
+        }
+
+        function limiteAtteinte() {
+          return nbMax !== null && liste.children.length >= nbMax;
+        }
+
+        function actualiser() {
+          const elements = Array.from(liste.children);
+          elements.forEach((li, index) => {
+            li.querySelector('[data-role="rang"]').textContent = index + 1;
+            li.querySelector('[data-action="monter"]').disabled = index === 0;
+            li.querySelector('[data-action="descendre"]').disabled = index === elements.length - 1;
+            li.querySelector('[data-action="retirer"]').disabled = !peutSupprimer && li.dataset.existante === '1';
+          });
+          const nb = elements.length;
+          vide.hidden = nb > 0;
+          compteur.textContent = nb
+            ? (nbMax ? `${nb} / ${nbMax} alternative(s)` : `${nb} alternative(s)`)
+            : 'Sans alternative';
+          compteur.classList.toggle('vide', nb === 0);
+          const plein = limiteAtteinte();
+          recherche.disabled = plein;
+          limite.hidden = !plein;
+          if (plein) {
+            recherche.value = '';
+            resultats.replaceChildren();
+          }
+        }
+
+        function afficherResultats() {
+          const requete = normaliser(recherche.value.trim());
+          resultats.replaceChildren();
+          if (!requete) {
+            return;
+          }
+          const dejaChoisis = idsChoisis();
+          const trouves = catalogue
+            .filter((article) => !dejaChoisis.has(String(article.id)) && article.recherche.includes(requete))
+            .slice(0, MAX_RESULTATS);
+
+          if (!trouves.length) {
+            const aucun = document.createElement('li');
+            aucun.className = 'jd-aucun';
+            aucun.textContent = 'Aucun article actif ne correspond.';
+            resultats.appendChild(aucun);
+            return;
+          }
+          trouves.forEach((article) => {
+            const li = document.createElement('li');
+            const bouton = document.createElement('button');
+            bouton.type = 'button';
+            bouton.dataset.id = article.id;
+            const nom = document.createElement('span');
+            nom.textContent = `${article.designation} (${article.ref})`;
+            const prix = document.createElement('strong');
+            prix.textContent = `${article.prix} FCFA`;
+            bouton.append(nom, prix);
+            li.appendChild(bouton);
+            resultats.appendChild(li);
+          });
+        }
+
+        function ajouter(articleId) {
+          if (limiteAtteinte()) {
+            return;
+          }
+          const article = catalogue.find((a) => String(a.id) === String(articleId));
+          if (!article || idsChoisis().has(String(article.id))) {
+            return;
+          }
+          liste.appendChild(creerAlternative(recoId, article));
+          recherche.value = '';
+          resultats.replaceChildren();
+          marquerModifie();
+          actualiser();
+          if (!recherche.disabled) {
+            recherche.focus();
+          }
+        }
+
+        recherche.addEventListener('input', afficherResultats);
+        recherche.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            const premier = resultats.querySelector('button');
+            if (premier) {
+              ajouter(premier.dataset.id);
+            }
+          } else if (event.key === 'Escape') {
+            recherche.value = '';
+            resultats.replaceChildren();
+          }
+        });
+        resultats.addEventListener('click', (event) => {
+          const bouton = event.target.closest('button');
+          if (bouton) {
+            ajouter(bouton.dataset.id);
+          }
+        });
+
+        liste.addEventListener('click', (event) => {
+          const bouton = event.target.closest('button[data-action]');
+          if (!bouton || bouton.disabled) {
+            return;
+          }
+          const li = bouton.closest('li');
+          if (bouton.dataset.action === 'monter' && li.previousElementSibling) {
+            liste.insertBefore(li, li.previousElementSibling);
+          } else if (bouton.dataset.action === 'descendre' && li.nextElementSibling) {
+            liste.insertBefore(li.nextElementSibling, li);
+          } else if (bouton.dataset.action === 'retirer') {
+            li.remove();
+            afficherResultats();
+          }
+          marquerModifie();
+          actualiser();
+        });
+
+        actualiser();
+      }
+
+      form.querySelectorAll('.jd-reco').forEach(initialiserBloc);
+
+      if (form.querySelector('.jd-alt.nouvelle')) {
+        // Page réaffichée après une erreur : la saisie n'est pas enregistrée
+        marquerModifie();
+      }
+
+      form.addEventListener('submit', () => {
+        modifie = false;
+      });
+      window.addEventListener('beforeunload', (event) => {
+        if (modifie) {
+          event.preventDefault();
+          event.returnValue = '';
+        }
+      });
+    })();
+  </script>
+{% endblock %}

@@ -10,10 +10,13 @@ from django.contrib import messages
 from django.contrib.admin.helpers import ActionForm
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.forms.models import BaseInlineFormSet
 from django.http import HttpRequest
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
+from urllib.parse import urlencode
 import os
 import subprocess
 import sys
@@ -26,6 +29,7 @@ from .models import (
     Problematique, ClasseSociale, Recommandation,
     PointDeVente, ConseilEffectue, ConseilArticle,
     ImportCatalogue, AffectationPDV,
+    AlternativeRecommandation, ParametreApplication, RuptureDeclaree,
 )
 
 # ─── En-tête admin ────────────────────────────────────────────────────────────
@@ -51,6 +55,11 @@ def badge(texte, couleur):
         'font-size:11px;font-weight:500">{}</span>',
         bg, fg, texte
     )
+
+
+def format_fcfa(montant):
+    """Formate un montant en FCFA sans décimales, milliers séparés par une espace."""
+    return f'{int(montant or 0):,}'.replace(',', ' ')
 
 
 def get_article_image_url(article):
@@ -427,14 +436,110 @@ class RecommandationInline(admin.TabularInline):
     autocomplete_fields = ('article',)
 
 
+class AlternativeInlineFormSet(BaseInlineFormSet):
+    """Refuse un total d'alternatives supérieur au maximum fixé dans les paramètres."""
+
+    def clean(self):
+        super().clean()
+        nb_max = ParametreApplication.get().nb_max_alternatives
+        if not nb_max:
+            return
+        nb = 0
+        for form in self.forms:
+            cleaned_data = getattr(form, 'cleaned_data', None)
+            if not cleaned_data:
+                continue
+            if self.can_delete and self._should_delete_form(form):
+                continue
+            if cleaned_data.get('article'):
+                nb += 1
+        if nb > nb_max:
+            raise ValidationError(
+                f"{nb} alternatives saisies : le maximum fixé dans les paramètres est {nb_max} par produit."
+            )
+
+
+class AlternativeRecommandationInline(admin.TabularInline):
+    model               = AlternativeRecommandation
+    fk_name             = 'recommandation'
+    formset             = AlternativeInlineFormSet
+    extra               = 1
+    fields              = ('article', 'prix_alternative', 'ordre')
+    readonly_fields     = ('prix_alternative',)
+    autocomplete_fields = ('article',)
+    ordering            = ('ordre', 'id')
+    verbose_name        = 'Alternative (produit proposé si celui-ci est indisponible)'
+    verbose_name_plural = 'Alternatives (produits proposés si celui-ci est indisponible)'
+
+    def get_max_num(self, request, obj=None, **kwargs):
+        # None = illimité (valeur par défaut de Django)
+        return ParametreApplication.get().nb_max_alternatives
+
+    def get_extra(self, request, obj=None, **kwargs):
+        nb_max = ParametreApplication.get().nb_max_alternatives
+        if nb_max and obj is not None and obj.alternatives.count() >= nb_max:
+            return 0
+        return self.extra
+
+    def prix_alternative(self, obj):
+        if obj and obj.article_id:
+            return f'{format_fcfa(obj.article.prix_detail)} FCFA'
+        return '—'
+    prix_alternative.short_description = 'Prix'
+
+
+class AAlternativesFilter(admin.SimpleListFilter):
+    """Liste de contrôle : produits recommandés avec ou sans alternative."""
+    title          = 'a des alternatives'
+    parameter_name = 'a_alternatives'
+
+    def lookups(self, request, model_admin):
+        return (('oui', 'Oui'), ('non', 'Non'))
+
+    def queryset(self, request, queryset):
+        existe = Exists(AlternativeRecommandation.objects.filter(recommandation=OuterRef('pk')))
+        if self.value() == 'oui':
+            return queryset.filter(existe)
+        if self.value() == 'non':
+            return queryset.filter(~existe)
+        return queryset
+
+
 @admin.register(Recommandation)
 class RecommandationAdmin(admin.ModelAdmin):
     change_list_template = 'admin/conseil_vente/recommandation/change_list.html'
-    list_display        = ('problematique', 'classe_sociale', 'article_nom', 'article_prix', 'ordre')
-    list_filter         = ('problematique', 'classe_sociale')
+    list_display        = ('problematique', 'classe_sociale', 'article_nom', 'article_prix', 'ordre', 'nb_alternatives')
+    list_filter         = ('problematique', 'classe_sociale', AAlternativesFilter)
     search_fields       = ('article__designation', 'problematique__libelle')
     ordering            = ('problematique', 'classe_sociale', 'ordre')
     autocomplete_fields = ('article',)
+    inlines             = [AlternativeRecommandationInline]
+
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .select_related('problematique', 'classe_sociale', 'article')
+            .annotate(nb_alternatives_total=Count('alternatives', distinct=True))
+        )
+
+    def get_inlines(self, request, obj):
+        # À la création, la recommandation n'existe pas encore : les règles des alternatives
+        # (AlternativeRecommandation.clean) ne pourraient pas s'appliquer.
+        return self.inlines if obj is not None else []
+
+    def nb_alternatives(self, obj):
+        nb = obj.nb_alternatives_total
+        return badge(str(nb), 'vert') if nb else badge('Aucune', 'orange')
+    nb_alternatives.short_description = 'Alternatives'
+    nb_alternatives.admin_order_field = 'nb_alternatives_total'
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = extra_context or {}
+        alternative_admin = self.admin_site._registry.get(AlternativeRecommandation)
+        extra_context['peut_saisir_alternatives'] = bool(
+            alternative_admin and alternative_admin.peut_saisir_en_masse(request)
+        )
+        return super().changelist_view(request, extra_context=extra_context)
 
     def get_urls(self):
         urls = super().get_urls()
@@ -449,6 +554,15 @@ class RecommandationAdmin(admin.ModelAdmin):
 
     def affectation_multiple_view(self, request: HttpRequest):
         """Permet d'affecter plusieurs produits a une combinaison problematique x classe sociale."""
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        if request.method == 'POST' and not (
+            self.has_add_permission(request)
+            and self.has_change_permission(request)
+            and self.has_delete_permission(request)
+        ):
+            raise PermissionDenied
+
         problematiques = Problematique.objects.order_by('ordre', 'libelle')
         classes_sociales = ClasseSociale.objects.order_by('ordre', 'libelle')
         familles = Famille.objects.order_by('code')
@@ -518,27 +632,56 @@ class RecommandationAdmin(admin.ModelAdmin):
                     except (TypeError, ValueError):
                         continue
 
-                with transaction.atomic():
-                    Recommandation.objects.filter(
-                        problematique_id=problematique_id,
-                        classe_sociale_id=classe_sociale_id,
-                    ).delete()
+                article_ids = list(dict.fromkeys(article_ids))  # doublons ignorés, ordre conservé
 
-                    Recommandation.objects.bulk_create([
-                        Recommandation(
+                with transaction.atomic():
+                    # On conserve les recommandations déjà en place (et donc leurs alternatives) :
+                    # seules les lignes décochées sont supprimées, l'ordre des autres est mis à jour.
+                    existantes = {
+                        recommandation.article_id: recommandation
+                        for recommandation in Recommandation.objects.select_for_update().filter(
                             problematique_id=problematique_id,
                             classe_sociale_id=classe_sociale_id,
-                            article_id=article_id,
-                            ordre=index,
                         )
-                        for index, article_id in enumerate(article_ids, start=1)
-                    ])
+                    }
+                    Recommandation.objects.filter(
+                        pk__in=[r.pk for a_id, r in existantes.items() if a_id not in article_ids]
+                    ).delete()
+
+                    nouvelles = []
+                    for index, article_id in enumerate(article_ids, start=1):
+                        recommandation = existantes.get(article_id)
+                        if recommandation is None:
+                            nouvelles.append(Recommandation(
+                                problematique_id=problematique_id,
+                                classe_sociale_id=classe_sociale_id,
+                                article_id=article_id,
+                                ordre=index,
+                            ))
+                        elif recommandation.ordre != index:
+                            recommandation.ordre = index
+                            recommandation.save(update_fields=['ordre'])
+                    Recommandation.objects.bulk_create(nouvelles)
+
+                    # Une alternative qui devient elle-même recommandée dans la combinaison n'a plus de sens
+                    nb_conflits = AlternativeRecommandation.objects.filter(
+                        recommandation__problematique_id=problematique_id,
+                        recommandation__classe_sociale_id=classe_sociale_id,
+                        article_id__in=article_ids,
+                    ).count()
 
                 self.message_user(
                     request,
                     f'{len(article_ids)} produit(s) enregistrés pour cette combinaison.',
                     level=messages.SUCCESS,
                 )
+                if nb_conflits:
+                    self.message_user(
+                        request,
+                        f'{nb_conflits} alternative(s) de cette combinaison sont désormais des produits '
+                        f'recommandés : vérifiez-les dans la saisie des alternatives.',
+                        level=messages.WARNING,
+                    )
                 return redirect(
                     f'{reverse("admin:conseil_vente_recommandation_affectation_multiple")}'
                     f'?problematique_id={problematique_id}&classe_sociale_id={classe_sociale_id}'
@@ -568,6 +711,344 @@ class RecommandationAdmin(admin.ModelAdmin):
         montant = f'{int(obj.article.prix_detail):,}'.replace(',', ' ')
         return format_html('{} FCFA', montant)
     article_prix.short_description = 'Prix'
+
+
+# ─── ALTERNATIVES (PRODUITS INDISPONIBLES) ───────────────────────────────────
+
+@admin.register(AlternativeRecommandation)
+class AlternativeRecommandationAdmin(admin.ModelAdmin):
+    change_list_template = 'admin/conseil_vente/alternativerecommandation/change_list.html'
+    list_display        = (
+        'produit_recommande', 'combinaison', 'prix_produit',
+        'alternative', 'prix_alternative', 'ordre', 'statut_alternative',
+    )
+    list_filter         = ('recommandation__problematique', 'recommandation__classe_sociale', 'article__actif')
+    search_fields       = (
+        'article__designation', 'article__ref_nirgescom',
+        'recommandation__article__designation', 'recommandation__article__ref_nirgescom',
+    )
+    autocomplete_fields = ('recommandation', 'article')
+    ordering            = (
+        'recommandation__problematique', 'recommandation__classe_sociale',
+        'recommandation__ordre', 'ordre', 'id',
+    )
+    list_select_related = (
+        'recommandation__problematique', 'recommandation__classe_sociale',
+        'recommandation__article', 'article',
+    )
+
+    def produit_recommande(self, obj):
+        return obj.recommandation.article.designation[:50]
+    produit_recommande.short_description = 'Produit recommandé'
+    produit_recommande.admin_order_field = 'recommandation__article__designation'
+
+    def combinaison(self, obj):
+        return f'{obj.recommandation.problematique} × {obj.recommandation.classe_sociale}'
+    combinaison.short_description = 'Combinaison'
+
+    def prix_produit(self, obj):
+        return f'{format_fcfa(obj.recommandation.article.prix_detail)} FCFA'
+    prix_produit.short_description = 'Prix produit'
+
+    def alternative(self, obj):
+        return obj.article.designation[:50]
+    alternative.short_description = 'Alternative'
+    alternative.admin_order_field = 'article__designation'
+
+    def prix_alternative(self, obj):
+        return f'{format_fcfa(obj.article.prix_detail)} FCFA'
+    prix_alternative.short_description = 'Prix alternative'
+
+    def statut_alternative(self, obj):
+        return badge('Actif', 'vert') if obj.article.actif else badge('Inactif (non proposé)', 'gris')
+    statut_alternative.short_description = 'Article'
+
+    # ── Saisie en masse ───────────────────────────────────────────────────────
+
+    def peut_saisir_en_masse(self, request):
+        return self.has_add_permission(request) and self.has_change_permission(request)
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = extra_context or {}
+        extra_context['peut_saisir_alternatives'] = self.peut_saisir_en_masse(request)
+        extra_context['url_sans_alternative'] = (
+            f'{reverse("admin:conseil_vente_recommandation_changelist")}?a_alternatives=non'
+        )
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom = [
+            path(
+                'saisie-masse/',
+                self.admin_site.admin_view(self.saisie_masse_view),
+                name='conseil_vente_alternativerecommandation_saisie_masse',
+            ),
+        ]
+        return custom + urls
+
+    @staticmethod
+    def _entier(valeur):
+        try:
+            return int(valeur)
+        except (TypeError, ValueError):
+            return None
+
+    def saisie_masse_view(self, request: HttpRequest):
+        """
+        Saisie des alternatives de tous les produits recommandés d'une combinaison
+        problématique × classe sociale. Les règles métier sont celles du modèle
+        (AlternativeRecommandation.full_clean) ; tout est enregistré ou rien.
+        """
+        if not self.peut_saisir_en_masse(request):
+            raise PermissionDenied
+        peut_supprimer = self.has_delete_permission(request)
+
+        donnees = request.POST if request.method == 'POST' else request.GET
+        problematique = Problematique.objects.filter(pk=self._entier(donnees.get('problematique_id'))).first()
+        classe_sociale = ClasseSociale.objects.filter(pk=self._entier(donnees.get('classe_sociale_id'))).first()
+        nb_max = ParametreApplication.get().nb_max_alternatives
+
+        recommandations = []
+        if problematique and classe_sociale:
+            recommandations = list(
+                Recommandation.objects
+                .filter(problematique=problematique, classe_sociale=classe_sociale)
+                .select_related('article__sous_famille__famille', 'problematique', 'classe_sociale')
+                .prefetch_related(Prefetch(
+                    'alternatives',
+                    queryset=AlternativeRecommandation.objects.order_by('ordre', 'id'),
+                ))
+                .order_by('ordre', 'article__designation')
+            )
+
+        # Liste ordonnée des articles alternatifs par recommandation (état en base par défaut)
+        saisie = {
+            reco.id: [alternative.article_id for alternative in reco.alternatives.all()]
+            for reco in recommandations
+        }
+        erreurs = {}
+
+        if request.method == 'POST':
+            if not recommandations:
+                self.message_user(
+                    request,
+                    'Sélectionnez une problématique et une classe sociale qui ont des produits recommandés.',
+                    level=messages.WARNING,
+                )
+            else:
+                ids_postes = {self._entier(v) for v in request.POST.getlist('recommandation_ids')}
+                saisie_postee = {}
+                for reco in recommandations:
+                    if reco.id not in ids_postes:
+                        continue
+                    article_ids = [
+                        self._entier(v) for v in request.POST.getlist(f'alternatives_{reco.id}')
+                    ]
+                    saisie_postee[reco.id] = list(dict.fromkeys(a for a in article_ids if a is not None))
+
+                erreurs, bilan = self._enregistrer_alternatives(recommandations, saisie_postee, peut_supprimer)
+                if not erreurs:
+                    self.message_user(
+                        request,
+                        f"Alternatives enregistrées : {bilan['ajouts']} ajout(s), "
+                        f"{bilan['suppressions']} retrait(s), {bilan['reordonnees']} changement(s) d'ordre.",
+                        level=messages.SUCCESS,
+                    )
+                    return redirect(
+                        f'{reverse("admin:conseil_vente_alternativerecommandation_saisie_masse")}?'
+                        + urlencode({'problematique_id': problematique.pk, 'classe_sociale_id': classe_sociale.pk})
+                    )
+                saisie.update(saisie_postee)
+                self.message_user(
+                    request,
+                    "Rien n'a été enregistré : corrigez les erreurs signalées ci-dessous.",
+                    level=messages.ERROR,
+                )
+
+        # Articles à afficher : produits recommandés + alternatives (y compris inactives, déjà en base)
+        ids_affiches = {reco.article_id for reco in recommandations}
+        for article_ids in saisie.values():
+            ids_affiches.update(article_ids)
+        articles_affiches = Article.objects.in_bulk(ids_affiches)
+        ids_existants = {
+            reco.id: {alternative.article_id for alternative in reco.alternatives.all()}
+            for reco in recommandations
+        }
+
+        lignes = []
+        for reco in recommandations:
+            alternatives = []
+            for article_id in saisie.get(reco.id, []):
+                article = articles_affiches.get(article_id)
+                if article is None:
+                    continue
+                alternatives.append({
+                    'id': article.id,
+                    'designation': article.designation,
+                    'ref_nirgescom': article.ref_nirgescom,
+                    'prix_detail': format_fcfa(article.prix_detail),
+                    'actif': article.actif,
+                    'existante': article_id in ids_existants[reco.id],
+                })
+            lignes.append({
+                'recommandation': reco,
+                'article': reco.article,
+                'prix_detail': format_fcfa(reco.article.prix_detail),
+                'image_url': get_article_image_url(reco.article),
+                'alternatives': alternatives,
+                'erreurs': erreurs.get(reco.id, []),
+            })
+
+        # Catalogue proposé à la recherche : articles actifs non recommandés dans la combinaison
+        catalogue = []
+        if recommandations:
+            articles = (
+                Article.objects
+                .filter(actif=True)
+                .exclude(pk__in=[reco.article_id for reco in recommandations])
+                .select_related('sous_famille')
+                .order_by('designation')
+            )
+            catalogue = [
+                {
+                    'id': article.id,
+                    'designation': article.designation,
+                    'ref': article.ref_nirgescom,
+                    'prix': format_fcfa(article.prix_detail),
+                    'sous_famille': article.sous_famille.nom if article.sous_famille else '',
+                }
+                for article in articles
+            ]
+
+        url_sans_alternative = None
+        if problematique and classe_sociale:
+            url_sans_alternative = (
+                f'{reverse("admin:conseil_vente_recommandation_changelist")}?'
+                + urlencode({
+                    'a_alternatives': 'non',
+                    'problematique__id__exact': problematique.pk,
+                    'classe_sociale__id__exact': classe_sociale.pk,
+                })
+            )
+
+        context = {
+            **self.admin_site.each_context(request),
+            'opts': self.model._meta,
+            'title': 'Saisie en masse des alternatives',
+            'problematiques': Problematique.objects.order_by('ordre', 'libelle'),
+            'classes_sociales': ClasseSociale.objects.order_by('ordre', 'libelle'),
+            'problematique': problematique,
+            'classe_sociale': classe_sociale,
+            'problematique_id': str(problematique.pk) if problematique else '',
+            'classe_sociale_id': str(classe_sociale.pk) if classe_sociale else '',
+            'lignes': lignes,
+            'nb_sans_alternative': sum(1 for ligne in lignes if not ligne['alternatives']),
+            'catalogue': catalogue,
+            'nb_max': nb_max,
+            'peut_supprimer': peut_supprimer,
+            'url_sans_alternative': url_sans_alternative,
+            'url_sans_alternative_global': (
+                f'{reverse("admin:conseil_vente_recommandation_changelist")}?a_alternatives=non'
+            ),
+        }
+        return render(request, 'admin/conseil_vente/alternativerecommandation/saisie_masse.html', context)
+
+    def _enregistrer_alternatives(self, recommandations, saisie, peut_supprimer):
+        """
+        Applique la saisie {recommandation_id: [article_id, ...] ordonnés}.
+        Retourne (erreurs par recommandation, bilan). En cas d'erreur, rien n'est enregistré.
+        """
+        erreurs = {}
+        bilan = {'ajouts': 0, 'suppressions': 0, 'reordonnees': 0}
+        ids_demandes = {a for article_ids in saisie.values() for a in article_ids}
+        articles = Article.objects.in_bulk(ids_demandes)
+
+        with transaction.atomic():
+            for reco in recommandations:
+                if reco.id not in saisie:
+                    continue
+                voulues = saisie[reco.id]
+                existantes = {
+                    alternative.article_id: alternative
+                    for alternative in AlternativeRecommandation.objects.select_for_update().filter(recommandation=reco)
+                }
+
+                a_supprimer = [alt for article_id, alt in existantes.items() if article_id not in voulues]
+                if a_supprimer and not peut_supprimer:
+                    erreurs.setdefault(reco.id, []).append(
+                        "Vous n'avez pas le droit de retirer une alternative existante."
+                    )
+                    continue
+                for alternative in a_supprimer:
+                    alternative.delete()
+                    bilan['suppressions'] += 1
+
+                for ordre, article_id in enumerate(voulues):
+                    alternative = existantes.get(article_id)
+                    if alternative is not None:
+                        if alternative.ordre != ordre:
+                            alternative.ordre = ordre
+                            alternative.save(update_fields=['ordre'])
+                            bilan['reordonnees'] += 1
+                        continue
+
+                    article = articles.get(article_id)
+                    if article is None:
+                        erreurs.setdefault(reco.id, []).append(f'Article introuvable (id {article_id}).')
+                        continue
+                    alternative = AlternativeRecommandation(
+                        recommandation=reco, article=article, ordre=ordre,
+                    )
+                    try:
+                        alternative.full_clean()
+                    except ValidationError as e:
+                        erreurs.setdefault(reco.id, []).extend(
+                            f'{article.designation} : {message}' for message in e.messages
+                        )
+                        continue
+                    alternative.save()
+                    bilan['ajouts'] += 1
+
+            if erreurs:
+                transaction.set_rollback(True)
+
+        return erreurs, bilan
+
+
+@admin.register(ParametreApplication)
+class ParametreApplicationAdmin(admin.ModelAdmin):
+    """Ligne unique : pas d'ajout si elle existe, pas de suppression, la liste ouvre directement la fiche."""
+    fields = ('nb_max_alternatives',)
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and not ParametreApplication.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        parametres = ParametreApplication.get()
+        return redirect(reverse('admin:conseil_vente_parametreapplication_change', args=[parametres.pk]))
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.nb_max_alternatives:
+            nb_depassements = (
+                Recommandation.objects
+                .annotate(nb=Count('alternatives'))
+                .filter(nb__gt=obj.nb_max_alternatives)
+                .count()
+            )
+            if nb_depassements:
+                self.message_user(
+                    request,
+                    f'{nb_depassements} produit(s) ont plus de {obj.nb_max_alternatives} alternative(s) : '
+                    f'seules les {obj.nb_max_alternatives} premières seront proposées en boutique.',
+                    level=messages.WARNING,
+                )
 
 
 # ─── POINTS DE VENTE ─────────────────────────────────────────────────────────
@@ -695,33 +1176,81 @@ class UserAdmin(DjangoUserAdmin):
     affecter_a_un_nouveau_pdv.short_description = 'Affecter a un nouveau PDV'
 
 
+COULEURS_STATUT_ARTICLE = {
+    ConseilArticle.STATUT_CONSEILLE: 'vert',
+    ConseilArticle.STATUT_REMPLACE:  'bleu',
+    ConseilArticle.STATUT_RETIRE:    'rouge',
+}
+
+
 class ConseilArticleInline(admin.TabularInline):
+    """Chaque produit prévu par la recommandation, avec ce qui lui est arrivé en boutique."""
     model     = ConseilArticle
     extra     = 0
-    fields    = ('article',)
-    readonly_fields = ('article',)
+    fields    = ('article', 'statut_produit', 'article_substitut')
+    readonly_fields = ('article', 'statut_produit', 'article_substitut')
     can_delete = False
+    verbose_name        = 'Produit prévu'
+    verbose_name_plural = 'Produits prévus (statut en boutique et produit vendu à la place)'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('article', 'article_substitut').order_by('id')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def statut_produit(self, obj):
+        return badge(obj.get_statut_display(), COULEURS_STATUT_ARTICLE.get(obj.statut, 'gris'))
+    statut_produit.short_description = 'Statut'
 
 
 @admin.register(ConseilEffectue)
 class ConseilEffectueAdmin(admin.ModelAdmin):
     list_display    = (
         'date_conseil', 'point_de_vente', 'problematique',
-        'classe_sociale', 'nb_articles_conseilles', 'statut_bon', 'statut_synchro'
+        'classe_sociale', 'nb_articles_conseilles', 'total_vendu', 'nb_ruptures_affiche',
+        'statut_bon', 'statut_synchro'
     )
     list_filter     = ('statut', 'point_de_vente', 'problematique', 'classe_sociale', 'synchronise')
     search_fields   = ('point_de_vente__nom', 'compte_generique', 'traite_par')
     readonly_fields = ('date_conseil', 'point_de_vente', 'problematique',
                        'classe_sociale', 'compte_generique', 'synchronise',
-                       'statut', 'date_impression', 'date_encaissement', 'traite_par')
+                       'statut', 'date_impression', 'date_encaissement', 'traite_par',
+                       'resume_vente')
     inlines         = [ConseilArticleInline]
+
+    def get_queryset(self, request):
+        # Totaux calculés sur les produits réellement vendus (substituts compris, retirés exclus)
+        return (
+            super().get_queryset(request)
+            .select_related('point_de_vente', 'problematique', 'classe_sociale')
+            .avec_totaux()
+            .annotate(nb_ruptures=Count(
+                'articles', filter=~Q(articles__statut=ConseilArticle.STATUT_CONSEILLE),
+            ))
+        )
 
     def has_add_permission(self, request):
         return False  # Les conseils sont créés par l'interface vendeur uniquement
 
     def nb_articles_conseilles(self, obj):
-        return obj.articles.count()
-    nb_articles_conseilles.short_description = 'Produits présentés'
+        return obj.nb_articles
+    nb_articles_conseilles.short_description = 'Produits vendus'
+    nb_articles_conseilles.admin_order_field = 'nb_articles'
+
+    def total_vendu(self, obj):
+        return f'{format_fcfa(obj.total)} FCFA'
+    total_vendu.short_description = 'Total'
+    total_vendu.admin_order_field = 'total'
+
+    def nb_ruptures_affiche(self, obj):
+        return badge(str(obj.nb_ruptures), 'orange') if obj.nb_ruptures else '—'
+    nb_ruptures_affiche.short_description = 'Ruptures'
+    nb_ruptures_affiche.admin_order_field = 'nb_ruptures'
+
+    def resume_vente(self, obj):
+        return f'{obj.nb_articles} produit(s) vendu(s) — {format_fcfa(obj.total)} FCFA'
+    resume_vente.short_description = 'Vendu (bon de caisse)'
 
     def statut_bon(self, obj):
         couleurs = {
@@ -737,6 +1266,99 @@ class ConseilEffectueAdmin(admin.ModelAdmin):
             return badge('Synchronisé', 'vert')
         return badge('Hors ligne', 'orange')
     statut_synchro.short_description = 'Synchro'
+
+
+class StatutRuptureFilter(admin.SimpleListFilter):
+    title          = 'statut'
+    parameter_name = 'statut'
+
+    def lookups(self, request, model_admin):
+        return [
+            (statut, libelle) for statut, libelle in ConseilArticle.STATUT_CHOICES
+            if statut != ConseilArticle.STATUT_CONSEILLE
+        ]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(statut=self.value())
+        return queryset
+
+
+@admin.register(RuptureDeclaree)
+class RuptureDeclareeAdmin(admin.ModelAdmin):
+    """Statistiques des ruptures : produits retirés ou remplacés en boutique (lecture seule)."""
+    list_display   = (
+        'date_rupture', 'point_de_vente', 'compte', 'produit_prevu',
+        'statut_rupture', 'produit_substitut', 'problematique',
+    )
+    list_filter    = (
+        StatutRuptureFilter, 'conseil__point_de_vente', ('conseil__date_conseil', admin.DateFieldListFilter),
+        'conseil__problematique', 'conseil__classe_sociale',
+    )
+    date_hierarchy = 'conseil__date_conseil'
+    search_fields  = (
+        'article__designation', 'article__ref_nirgescom',
+        'article_substitut__designation', 'article_substitut__ref_nirgescom',
+    )
+    ordering       = ('-conseil__date_conseil', '-id')
+    fields         = (
+        'date_rupture', 'point_de_vente', 'compte', 'lien_conseil',
+        'article', 'statut', 'article_substitut',
+    )
+    readonly_fields = fields
+    list_select_related = (
+        'conseil__point_de_vente', 'conseil__problematique', 'article', 'article_substitut',
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(statut=ConseilArticle.STATUT_CONSEILLE)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def date_rupture(self, obj):
+        return obj.conseil.date_conseil
+    date_rupture.short_description = 'Date'
+    date_rupture.admin_order_field = 'conseil__date_conseil'
+
+    def point_de_vente(self, obj):
+        return obj.conseil.point_de_vente
+    point_de_vente.short_description = 'Point de vente'
+    point_de_vente.admin_order_field = 'conseil__point_de_vente__nom'
+
+    def compte(self, obj):
+        return obj.conseil.compte_generique or '—'
+    compte.short_description = 'Compte'
+    compte.admin_order_field = 'conseil__compte_generique'
+
+    def problematique(self, obj):
+        return obj.conseil.problematique or '—'
+    problematique.short_description = 'Problématique'
+
+    def produit_prevu(self, obj):
+        return obj.article
+    produit_prevu.short_description = 'Produit prévu'
+    produit_prevu.admin_order_field = 'article__designation'
+
+    def statut_rupture(self, obj):
+        return badge(obj.get_statut_display(), COULEURS_STATUT_ARTICLE.get(obj.statut, 'gris'))
+    statut_rupture.short_description = 'Statut'
+    statut_rupture.admin_order_field = 'statut'
+
+    def produit_substitut(self, obj):
+        return obj.article_substitut or '—'
+    produit_substitut.short_description = 'Vendu à la place'
+
+    def lien_conseil(self, obj):
+        url = reverse('admin:conseil_vente_conseileffectue_change', args=[obj.conseil_id])
+        return format_html('<a href="{}">{}</a>', url, obj.conseil.numero_bc)
+    lien_conseil.short_description = 'Conseil'
 
 
 # ─── IMPORT CATALOGUE ────────────────────────────────────────────────────────

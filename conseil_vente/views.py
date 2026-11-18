@@ -4,7 +4,8 @@ from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.db.models import Count, Sum
+from django.db import transaction
+from django.db.models import Count
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -13,8 +14,8 @@ import os
 
 from .models import (
     Problematique, ClasseSociale, Recommandation,
-    PointDeVente, ConseilEffectue, ConseilArticle, Article, AffectationPDV,
-    GROUPE_CAISSIERE,
+    PointDeVente, ConseilEffectue, ConseilArticle, Article,
+    AffectationPDV, GROUPE_CAISSIERE, PERM_RETIRER_PRODUIT, PERM_SUBSTITUER_PRODUIT,
 )
 
 
@@ -104,6 +105,9 @@ def interface_vendeur(request):
         'problematiques':  problematiques,
         'classes_sociales': classes_sociales,
         'point_de_vente':  point_de_vente,
+        # Droits face à un produit indisponible : pilotent le bouton « Indisponible »
+        'peut_retirer':    request.user.has_perm(PERM_RETIRER_PRODUIT),
+        'peut_substituer': request.user.has_perm(PERM_SUBSTITUER_PRODUIT),
     }
     return render(request, 'conseil_vente/interface_vendeur.html', context)
 
@@ -176,20 +180,27 @@ def api_recommandations(request):
         .select_related('article__sous_famille__famille')
         .order_by('ordre')
     )
+    alternatives = Recommandation.alternatives_groupees(recos)
 
     articles = []
     for reco in recos:
-        a = reco.article
-        articles.append({
-            'id':           a.id,
-            'ref':          a.ref_nirgescom,
-            'nom':          a.designation,
-            'prix':         int(a.prix_detail),
-            'sous_famille': str(a.sous_famille) if a.sous_famille else '',
-            'image_url':    _get_article_image_url(a),
-        })
+        article = _article_en_json(reco.article)
+        article['alternatives'] = [_article_en_json(a) for a in alternatives.get(reco.id, [])]
+        articles.append(article)
 
     return JsonResponse({'articles': articles})
+
+
+def _article_en_json(a):
+    """Champs d'un article visibles par la vendeuse (jamais prix_achat / prix_revient)."""
+    return {
+        'id':           a.id,
+        'ref':          a.ref_nirgescom,
+        'nom':          a.designation,
+        'prix':         int(a.prix_detail),
+        'sous_famille': str(a.sous_famille) if a.sous_famille else '',
+        'image_url':    _get_article_image_url(a),
+    }
 
 
 @login_required
@@ -212,6 +223,159 @@ def api_recommandation_counts(request):
     return JsonResponse({'counts': counts})
 
 
+class ErreurConseil(Exception):
+    """Conseil refusé : message en français pour la vendeuse et code HTTP associé."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message = message
+        self.status  = status
+
+
+STATUTS_PRODUIT = {
+    ConseilArticle.STATUT_CONSEILLE,
+    ConseilArticle.STATUT_REMPLACE,
+    ConseilArticle.STATUT_RETIRE,
+}
+
+
+def _entier(valeur, message):
+    """Convertit un identifiant reçu en JSON, sinon refuse le conseil."""
+    if isinstance(valeur, bool):
+        raise ErreurConseil(message)
+    try:
+        return int(valeur)
+    except (TypeError, ValueError):
+        raise ErreurConseil(message)
+
+
+def _lire_produits(data):
+    """
+    Normalise la liste des produits du conseil en [(article_id, statut, substitut_id)].
+    `produits` est prioritaire ; l'ancien `article_ids` (files hors ligne d'avant la mise
+    à jour) reste accepté et vaut « tous conseillés ».
+    """
+    if data.get('produits') is None:
+        article_ids = data.get('article_ids') or []
+        if not isinstance(article_ids, list):
+            raise ErreurConseil('Liste de produits invalide.')
+        ids = [_entier(article_id, 'Produit invalide.') for article_id in article_ids]
+        return [
+            (article_id, ConseilArticle.STATUT_CONSEILLE, None)
+            for article_id in dict.fromkeys(ids)
+        ], False
+
+    produits = data['produits']
+    if not isinstance(produits, list):
+        raise ErreurConseil('Liste de produits invalide.')
+
+    lignes = []
+    for produit in produits:
+        if not isinstance(produit, dict):
+            raise ErreurConseil('Produit invalide.')
+        article_id = _entier(produit.get('article_id'), 'Produit invalide.')
+        statut     = produit.get('statut')
+        if statut not in STATUTS_PRODUIT:
+            raise ErreurConseil(f'Statut de produit inconnu : « {statut} ».')
+        substitut_id = None
+        if statut == ConseilArticle.STATUT_REMPLACE:
+            substitut_id = _entier(produit.get('substitut_id'), 'Alternative manquante pour le produit remplacé.')
+        lignes.append((article_id, statut, substitut_id))
+
+    ids = [article_id for article_id, _, _ in lignes]
+    if len(ids) != len(set(ids)):
+        raise ErreurConseil('Un même produit figure plusieurs fois dans le conseil.')
+    return lignes, True
+
+
+def _creer_conseil(request, data, synchronise):
+    """
+    Valide puis enregistre un conseil (commun à api/conseil/ et api/sync/).
+    Retourne (conseil, nb_articles_vendus) ; lève ErreurConseil si le conseil est refusé.
+    """
+    if not isinstance(data, dict):
+        raise ErreurConseil('Données de conseil invalides.')
+
+    pb_id  = data.get('problematique_id')
+    cs_id  = data.get('classe_sociale_id')
+    pdv_id = data.get('point_de_vente_id') or request.session.get('point_de_vente_id')
+    if not pb_id or not cs_id or not pdv_id:
+        raise ErreurConseil('Champs obligatoires manquants.')
+
+    pdv = PointDeVente.objects.filter(id=_entier(pdv_id, 'Point de vente invalide.'), actif=True).first()
+    if pdv is None:
+        raise ErreurConseil('Point de vente introuvable ou inactif.', status=404)
+    pb = Problematique.objects.filter(id=_entier(pb_id, 'Problématique invalide.')).first()
+    if pb is None:
+        raise ErreurConseil('Problématique introuvable.', status=404)
+    cs = ClasseSociale.objects.filter(id=_entier(cs_id, 'Classe sociale invalide.')).first()
+    if cs is None:
+        raise ErreurConseil('Classe sociale introuvable.', status=404)
+
+    lignes, format_produits = _lire_produits(data)
+    statuts = {statut for _, statut, _ in lignes}
+
+    if ConseilArticle.STATUT_RETIRE in statuts and not request.user.has_perm(PERM_RETIRER_PRODUIT):
+        raise ErreurConseil("Vous n'avez pas le droit de retirer un produit du conseil.", status=403)
+    if ConseilArticle.STATUT_REMPLACE in statuts and not request.user.has_perm(PERM_SUBSTITUER_PRODUIT):
+        raise ErreurConseil("Vous n'avez pas le droit de remplacer un produit par une alternative.", status=403)
+
+    # Un produit retiré ou remplacé doit faire partie de la recommandation affichée
+    ids_modifies = [
+        article_id for article_id, statut, _ in lignes
+        if statut != ConseilArticle.STATUT_CONSEILLE
+    ]
+    recos = {
+        reco.article_id: reco
+        for reco in Recommandation.objects.filter(
+            problematique=pb, classe_sociale=cs, article_id__in=ids_modifies,
+        )
+    }
+
+    a_creer = []
+    articles_actifs = set(
+        Article.objects
+        .filter(id__in=[article_id for article_id, _, _ in lignes], actif=True)
+        .values_list('id', flat=True)
+    )
+    for article_id, statut, substitut_id in lignes:
+        if statut == ConseilArticle.STATUT_CONSEILLE:
+            # Comme avant : un article inconnu ou désactivé entre-temps est ignoré sans bloquer le conseil
+            if article_id in articles_actifs:
+                a_creer.append(ConseilArticle(article_id=article_id, statut=statut))
+            continue
+
+        reco = recos.get(article_id)
+        if reco is None:
+            raise ErreurConseil(f'Le produit {article_id} ne fait pas partie de cette recommandation.')
+
+        if statut == ConseilArticle.STATUT_REMPLACE:
+            alternatives_validees = {alternative.id for alternative in reco.get_alternatives()}
+            if substitut_id not in alternatives_validees:
+                raise ErreurConseil(
+                    f"L'alternative choisie pour « {reco.article.designation} » n'est pas validée pour ce produit."
+                )
+        a_creer.append(ConseilArticle(article_id=article_id, statut=statut, article_substitut_id=substitut_id))
+
+    nb_vendus = sum(1 for ligne in a_creer if ligne.statut != ConseilArticle.STATUT_RETIRE)
+    if format_produits and nb_vendus == 0:
+        raise ErreurConseil('Aucun produit à vendre : au moins un produit doit rester sur le bon.')
+
+    with transaction.atomic():
+        conseil = ConseilEffectue.objects.create(
+            point_de_vente=pdv,
+            problematique=pb,
+            classe_sociale=cs,
+            compte_generique=request.user.username,
+            synchronise=synchronise,
+        )
+        for ligne in a_creer:
+            ligne.conseil = conseil
+        ConseilArticle.objects.bulk_create(a_creer)
+
+    return conseil, nb_vendus
+
+
 @login_required
 @require_POST
 def api_enregistrer_conseil(request):
@@ -221,53 +385,34 @@ def api_enregistrer_conseil(request):
     {
       "problematique_id": 1,
       "classe_sociale_id": 2,
-      "article_ids": [10, 15, 22],
       "point_de_vente_id": 3,   // optionnel si en session
-      "hors_ligne": false
+      "hors_ligne": false,
+      "produits": [
+        {"article_id": 10, "statut": "conseille"},
+        {"article_id": 15, "statut": "retire"},
+        {"article_id": 22, "statut": "remplace", "substitut_id": 31}
+      ]
     }
+    L'ancien champ "article_ids": [10, 15, 22] reste accepté (tous conseillés).
     """
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
         return JsonResponse({'erreur': 'JSON invalide'}, status=400)
 
-    pb_id  = data.get('problematique_id')
-    cs_id  = data.get('classe_sociale_id')
-    art_ids = data.get('article_ids', [])
-    pdv_id = data.get('point_de_vente_id') or request.session.get('point_de_vente_id')
-    hors_ligne = data.get('hors_ligne', False)
-
-    if not pb_id or not cs_id or not pdv_id:
-        return JsonResponse({'erreur': 'Champs obligatoires manquants'}, status=400)
-
     try:
-        pdv  = PointDeVente.objects.get(id=pdv_id, actif=True)
-        pb   = Problematique.objects.get(id=pb_id)
-        cs   = ClasseSociale.objects.get(id=cs_id)
-    except (PointDeVente.DoesNotExist, Problematique.DoesNotExist, ClasseSociale.DoesNotExist) as e:
-        return JsonResponse({'erreur': str(e)}, status=404)
-
-    conseil = ConseilEffectue.objects.create(
-        point_de_vente=pdv,
-        problematique=pb,
-        classe_sociale=cs,
-        compte_generique=request.user.username,
-        synchronise=not hors_ligne,
-    )
-
-    # Lier les articles présentés
-    articles = Article.objects.filter(id__in=art_ids, actif=True)
-    ConseilArticle.objects.bulk_create([
-        ConseilArticle(conseil=conseil, article=a)
-        for a in articles
-    ])
+        conseil, nb_vendus = _creer_conseil(
+            request, data, synchronise=not (isinstance(data, dict) and data.get('hors_ligne', False)),
+        )
+    except ErreurConseil as erreur:
+        return JsonResponse({'erreur': erreur.message}, status=erreur.status)
 
     # Le bon n'est pas imprimé ici : il part en caisse avec le statut « en attente ».
     return JsonResponse({
-        'succes':     True,
-        'conseil_id': conseil.id,
-        'numero_bc':  conseil.numero_bc,
-        'nb_articles': articles.count(),
+        'succes':      True,
+        'conseil_id':  conseil.id,
+        'numero_bc':   conseil.numero_bc,
+        'nb_articles': nb_vendus,
     })
 
 
@@ -277,44 +422,31 @@ def api_sync_hors_ligne(request):
     """
     Synchronise les conseils créés hors ligne et stockés localement.
     Corps attendu : {"conseils": [ {...}, {...} ]}
-    Même structure que api_enregistrer_conseil pour chaque item.
+    Même structure que api_enregistrer_conseil pour chaque item ; un conseil refusé
+    est compté dans syncs_ko et son motif ajouté à erreurs.
     """
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
         return JsonResponse({'erreur': 'JSON invalide'}, status=400)
 
-    conseils_data = data.get('conseils', [])
+    conseils_data = data.get('conseils', []) if isinstance(data, dict) else []
     syncs_ok  = 0
     syncs_ko  = 0
+    erreurs   = []
 
-    for item in conseils_data:
+    for numero, item in enumerate(conseils_data, start=1):
         try:
-            pdv = PointDeVente.objects.get(
-                id=item['point_de_vente_id'], actif=True
-            )
-            pb  = Problematique.objects.get(id=item['problematique_id'])
-            cs  = ClasseSociale.objects.get(id=item['classe_sociale_id'])
-
-            conseil = ConseilEffectue.objects.create(
-                point_de_vente=pdv,
-                problematique=pb,
-                classe_sociale=cs,
-                compte_generique=request.user.username,
-                synchronise=True,
-            )
-            articles = Article.objects.filter(
-                id__in=item.get('article_ids', []), actif=True
-            )
-            ConseilArticle.objects.bulk_create([
-                ConseilArticle(conseil=conseil, article=a)
-                for a in articles
-            ])
+            _creer_conseil(request, item, synchronise=True)
             syncs_ok += 1
+        except ErreurConseil as erreur:
+            syncs_ko += 1
+            erreurs.append(f'Conseil n°{numero} : {erreur.message}')
         except Exception:
             syncs_ko += 1
+            erreurs.append(f'Conseil n°{numero} : erreur inattendue lors de l\'enregistrement.')
 
-    return JsonResponse({'syncs_ok': syncs_ok, 'syncs_ko': syncs_ko})
+    return JsonResponse({'syncs_ok': syncs_ok, 'syncs_ko': syncs_ko, 'erreurs': erreurs})
 
 
 @login_required
@@ -333,6 +465,7 @@ def caisse(request):
 
 
 def _bon_en_json(conseil):
+    """Bon de caisse ; nb_articles et total viennent de avec_totaux() (produits vendus seulement)."""
     return {
         'id':           conseil.id,
         'numero':       conseil.numero_bc,
@@ -364,7 +497,7 @@ def api_caisse_bons(request):
         ConseilEffectue.objects
         .filter(point_de_vente=point_de_vente)
         .select_related('problematique', 'classe_sociale')
-        .annotate(nb_articles=Count('articles'), total=Sum('articles__article__prix_detail'))
+        .avec_totaux()
     )
     en_attente = bons.filter(statut=ConseilEffectue.STATUT_EN_ATTENTE).order_by('date_conseil')
     # Intervalle plutôt que __date : sous MySQL, __date dépend des tables de fuseaux horaires
@@ -448,15 +581,13 @@ def imprimer_conseil(request, conseil_id):
 
     conseils = ConseilEffectue.objects.select_related(
         'point_de_vente', 'problematique', 'classe_sociale'
-    ).prefetch_related('articles__article__sous_famille__famille')
+    )
     if not _utilisateur_peut_choisir_pdv(request.user):
         conseils = conseils.filter(point_de_vente=_pdv_session(request))
     conseil = get_object_or_404(conseils, pk=conseil_id)
 
-    articles = [
-        item.article
-        for item in conseil.articles.all()
-    ]
+    # Uniquement les produits vendus : substituts compris, retirés exclus, sans mention du remplacement
+    articles = conseil.articles_vendus()
     total = sum(int(article.prix_detail) for article in articles)
 
     context = {

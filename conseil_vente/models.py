@@ -2,7 +2,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.core.validators import MinValueValidator
-from django.db.models import Q
+from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 
@@ -164,6 +165,133 @@ class Recommandation(models.Model):
     def __str__(self):
         return f'{self.problematique} × {self.classe_sociale} → {self.article.designation}'
 
+    def get_alternatives(self):
+        """
+        Articles de remplacement utilisables en boutique, dans l'ordre de préférence :
+        uniquement les articles actifs, tronqués au maximum fixé dans les paramètres.
+        """
+        return type(self).alternatives_groupees([self]).get(self.id, [])
+
+    @staticmethod
+    def alternatives_groupees(recos):
+        """
+        get_alternatives() pour plusieurs recommandations en une seule requête :
+        retourne {recommandation_id: [Article, ...]}.
+        Une alternative devenue entre-temps produit recommandé de la même combinaison est écartée.
+        """
+        nb_max = ParametreApplication.get().nb_max_alternatives
+        deja_recommande = Recommandation.objects.filter(
+            article=OuterRef('article'),
+            problematique=OuterRef('recommandation__problematique'),
+            classe_sociale=OuterRef('recommandation__classe_sociale'),
+        )
+        lignes = (
+            AlternativeRecommandation.objects
+            .filter(recommandation__in=recos, article__actif=True)
+            .filter(~Exists(deja_recommande))
+            .select_related('article__sous_famille__famille')
+            .order_by('ordre', 'id')
+        )
+        resultat = {}
+        for ligne in lignes:
+            articles = resultat.setdefault(ligne.recommandation_id, [])
+            if not nb_max or len(articles) < nb_max:
+                articles.append(ligne.article)
+        return resultat
+
+
+class AlternativeRecommandation(models.Model):
+    """
+    Article proposé à la place d'un produit recommandé quand celui-ci est indisponible.
+    Valable pour une combinaison problématique × classe sociale précise, pas pour
+    l'article dans tout le catalogue. Saisie au back-office : la dermo-conseillère
+    ne fait que choisir parmi ces alternatives validées.
+    """
+    recommandation = models.ForeignKey(
+        Recommandation, on_delete=models.CASCADE, related_name='alternatives'
+    )
+    article        = models.ForeignKey(
+        Article, on_delete=models.CASCADE, related_name='alternative_dans'
+    )
+    ordre          = models.PositiveSmallIntegerField(
+        default=0,
+        help_text='Ordre de préférence (0 = proposée en premier)'
+    )
+
+    class Meta:
+        verbose_name        = 'Alternative'
+        verbose_name_plural = 'Alternatives'
+        ordering            = ['recommandation', 'ordre', 'id']
+        unique_together     = [('recommandation', 'article')]
+
+    def __str__(self):
+        return f'{self.recommandation.article.designation} ⇄ {self.article.designation}'
+
+    def clean(self):
+        super().clean()
+        if not self.recommandation_id or not self.article_id:
+            return
+
+        reco = self.recommandation
+        if self.article_id == reco.article_id:
+            raise ValidationError({
+                'article': "Un produit ne peut pas être sa propre alternative.",
+            })
+        if not self.article.actif:
+            raise ValidationError({
+                'article': "Seul un article actif peut servir d'alternative.",
+            })
+        deja_recommande = (
+            Recommandation.objects
+            .filter(problematique_id=reco.problematique_id, classe_sociale_id=reco.classe_sociale_id)
+            .filter(article_id=self.article_id)
+            .exists()
+        )
+        if deja_recommande:
+            raise ValidationError({
+                'article': "Cet article est déjà recommandé dans cette combinaison problématique × classe.",
+            })
+
+        nb_max = ParametreApplication.get().nb_max_alternatives
+        if nb_max:
+            nb_existantes = (
+                type(self).objects
+                .filter(recommandation_id=self.recommandation_id)
+                .exclude(pk=self.pk)
+                .count()
+            )
+            if nb_existantes >= nb_max:
+                raise ValidationError(
+                    f"Ce produit a déjà {nb_existantes} alternative(s) : "
+                    f"le maximum fixé dans les paramètres est {nb_max}."
+                )
+
+
+class ParametreApplication(models.Model):
+    """Réglages modifiables depuis l'administration, sans redéploiement (ligne unique)."""
+    nb_max_alternatives = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(1)],
+        verbose_name="Nombre maximum d'alternatives par produit",
+        help_text='Laisser vide pour ne fixer aucune limite.'
+    )
+
+    class Meta:
+        verbose_name        = 'Paramètres'
+        verbose_name_plural = 'Paramètres'
+
+    def __str__(self):
+        return "Paramètres de l'application"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        return super().save(*args, **kwargs)
+
+    @classmethod
+    def get(cls):
+        parametres, _ = cls.objects.get_or_create(pk=1)
+        return parametres
+
 
 # ─── POINTS DE VENTE & TRAÇABILITÉ ───────────────────────────────────────────
 
@@ -308,6 +436,27 @@ class AffectationPDV(models.Model):
 
 GROUPE_CAISSIERE = 'Caissière'
 
+# Droits de la dermo-conseillère face à un produit indisponible (attribuables par utilisateur ou par groupe)
+PERM_RETIRER_PRODUIT    = 'conseil_vente.retirer_produit_indisponible'
+PERM_SUBSTITUER_PRODUIT = 'conseil_vente.substituer_produit_indisponible'
+
+
+class ConseilEffectueQuerySet(models.QuerySet):
+
+    def avec_totaux(self):
+        """
+        Annote nb_articles et total sur les seuls produits réellement vendus :
+        un produit retiré ne compte pas, un produit remplacé compte au prix de son substitut.
+        """
+        vendus = ~Q(articles__statut=ConseilArticle.STATUT_RETIRE)
+        return self.annotate(
+            nb_articles=Count('articles', filter=vendus),
+            total=Sum(
+                Coalesce('articles__article_substitut__prix_detail', 'articles__article__prix_detail'),
+                filter=vendus,
+            ),
+        )
+
 
 class ConseilEffectue(models.Model):
 
@@ -353,10 +502,16 @@ class ConseilEffectue(models.Model):
         help_text='Compte caisse ayant imprimé / encaissé le bon'
     )
 
+    objects = ConseilEffectueQuerySet.as_manager()
+
     class Meta:
         verbose_name        = 'Conseil effectué'
         verbose_name_plural = 'Conseils effectués'
         ordering            = ['-date_conseil']
+        permissions         = [
+            ('retirer_produit_indisponible', 'Peut retirer un produit indisponible'),
+            ('substituer_produit_indisponible', 'Peut substituer un produit indisponible par une alternative validée'),
+        ]
 
     def __str__(self):
         return f'{self.point_de_vente} — {self.date_conseil:%d/%m/%Y %H:%M}'
@@ -365,22 +520,82 @@ class ConseilEffectue(models.Model):
     def numero_bc(self):
         return f'BC-{self.id:05d}'
 
+    def articles_vendus(self):
+        """Articles imprimés sur le bon : substituts compris, produits retirés exclus."""
+        lignes = (
+            self.articles
+            .exclude(statut=ConseilArticle.STATUT_RETIRE)
+            .select_related('article__sous_famille__famille', 'article_substitut__sous_famille__famille')
+            .order_by('id')
+        )
+        return [ligne.article_vendu for ligne in lignes]
+
 
 class ConseilArticle(models.Model):
+    """
+    Un produit prévu par la recommandation, avec ce qui lui est arrivé en boutique.
+    `article` reste toujours le produit prévu ; le produit vendu est `article_vendu`.
+    """
+    STATUT_CONSEILLE = 'conseille'
+    STATUT_REMPLACE  = 'remplace'
+    STATUT_RETIRE    = 'retire'
+    STATUT_CHOICES = [
+        (STATUT_CONSEILLE, 'Conseillé'),
+        (STATUT_REMPLACE,  'Remplacé'),
+        (STATUT_RETIRE,    'Retiré'),
+    ]
+
     conseil = models.ForeignKey(
         ConseilEffectue, on_delete=models.CASCADE, related_name='articles'
     )
     article = models.ForeignKey(
-        Article, on_delete=models.CASCADE, related_name='dans_conseils'
+        Article, on_delete=models.CASCADE, related_name='dans_conseils',
+        verbose_name='Produit prévu'
+    )
+    statut  = models.CharField(
+        max_length=20, choices=STATUT_CHOICES,
+        default=STATUT_CONSEILLE, db_index=True
+    )
+    article_substitut = models.ForeignKey(
+        Article, on_delete=models.CASCADE,
+        null=True, blank=True, related_name='substitue_dans_conseils',
+        verbose_name='Produit vendu à la place'
     )
 
     class Meta:
         verbose_name        = 'Article conseillé'
         verbose_name_plural = 'Articles conseillés'
         unique_together     = [('conseil', 'article')]
+        constraints         = [
+            models.CheckConstraint(
+                condition=(
+                    Q(statut='remplace', article_substitut__isnull=False)
+                    | (~Q(statut='remplace') & Q(article_substitut__isnull=True))
+                ),
+                name='substitut_si_et_seulement_si_remplace',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.conseil} → {self.article.designation}'
+
+    @property
+    def article_vendu(self):
+        """Article réellement vendu : None si retiré, le substitut si remplacé."""
+        if self.statut == self.STATUT_RETIRE:
+            return None
+        if self.statut == self.STATUT_REMPLACE:
+            return self.article_substitut
+        return self.article
+
+
+class RuptureDeclaree(ConseilArticle):
+    """Vue « ruptures » de l'administration : produits retirés ou remplacés en boutique."""
+
+    class Meta:
+        proxy               = True
+        verbose_name        = 'Rupture déclarée'
+        verbose_name_plural = 'Ruptures déclarées'
 
 
 # ─── IMPORT CATALOGUE ────────────────────────────────────────────────────────

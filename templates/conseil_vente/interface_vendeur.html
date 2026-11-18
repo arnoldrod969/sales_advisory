@@ -263,6 +263,7 @@
       border: 1.5px solid rgba(0,0,0,.08);
       overflow: hidden; transition: var(--trans);
       position: relative;
+      display: flex; flex-direction: column;
     }
     .produit-card:hover { box-shadow: var(--shadow); border-color: rgba(0,0,0,.15); transform: translateY(-2px); }
     .produit-img {
@@ -275,7 +276,7 @@
       width: 100%; height: 100%; object-fit: cover;
     }
     .produit-img .no-img { opacity: .35; }
-    .produit-body { padding: 10px 12px 12px; }
+    .produit-body { padding: 10px 12px 12px; flex: 1; }
     .produit-ref {
       font-size: 10px; color: var(--gris);
       text-transform: uppercase; letter-spacing: .05em;
@@ -322,6 +323,150 @@
     .produits-panel[data-view="list"] .produits-list { display: flex; }
     .produits-panel[data-view="grid"] .produits-grid { display: grid; }
     .produits-panel[data-view="grid"] .produits-list { display: none; }
+
+    /* ── Produit indisponible (retrait / alternative) ───────── */
+    .produit-actions { padding: 0 12px 12px; }
+    .btn-indispo,
+    .btn-annuler-etat {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      width: 100%; min-height: 44px; padding: 10px 12px;
+      background: #fff; color: var(--gris);
+      border: 1.5px solid rgba(0,0,0,.12); border-radius: var(--r);
+      font-family: var(--sans); font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: var(--trans);
+    }
+    .btn-indispo:hover,
+    .btn-annuler-etat:hover { border-color: var(--or); color: var(--encre); }
+    .btn-indispo:focus-visible,
+    .btn-annuler-etat:focus-visible,
+    .alt-option:focus-visible { outline: 2px solid var(--or); outline-offset: 2px; }
+    .produit-etat {
+      border-radius: var(--r); padding: 10px;
+      background: var(--or-light); color: #7a5c1a; font-size: 12px;
+    }
+    .produit-etat.retire { background: var(--gris-l); color: var(--gris); }
+    .etat-label {
+      display: block; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px;
+    }
+    .etat-note { display: block; font-size: 11px; margin-bottom: 8px; }
+    .etat-substitut {
+      display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0;
+    }
+    .etat-substitut-img {
+      width: 40px; height: 40px; border-radius: 8px; flex-shrink: 0;
+      background: #fff; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; font-size: 18px;
+    }
+    .etat-substitut-img img { width: 100%; height: 100%; object-fit: cover; }
+    .etat-substitut-info { min-width: 0; }
+    .etat-substitut-nom {
+      font-size: 12px; font-weight: 600; color: var(--noir); line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    .etat-substitut-prix { font-family: var(--serif); font-size: 15px; color: var(--encre); }
+    .produit-card.is-retire .produit-img,
+    .produit-card.is-remplace .produit-img,
+    .produit-row.is-retire .produit-img,
+    .produit-row.is-remplace .produit-img { opacity: .45; }
+    .produit-card.is-retire .produit-nom,
+    .produit-row.is-retire .produit-nom { color: var(--gris); }
+    .is-retire .produit-prix,
+    .is-remplace .produit-prix { text-decoration: line-through; color: var(--gris); }
+    .produit-row-side {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    }
+    .produit-row-side .btn-indispo { width: auto; padding: 10px 16px; }
+    .produit-row-etat { grid-column: 1 / -1; }
+    .produit-row-etat .produit-etat {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
+    }
+    .produit-row-etat .etat-label,
+    .produit-row-etat .etat-note,
+    .produit-row-etat .etat-substitut { margin-bottom: 0; }
+    .produit-row-etat .etat-substitut { flex: 1; }
+    .produit-row-etat .btn-annuler-etat { width: auto; padding: 10px 16px; margin-left: auto; }
+
+    /* Modale « Produit indisponible » */
+    .modal-card.modal-indispo {
+      max-width: 540px; max-height: calc(100vh - 40px); overflow-y: auto;
+    }
+    .modal-actions button { min-height: 44px; }
+    .indispo-produit {
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px; border-radius: var(--r); background: var(--gris-l);
+      margin-bottom: 18px;
+    }
+    .indispo-produit .panier-img { background: #fff; }
+    .indispo-produit-nom { font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+    .modal-section-titre {
+      font-size: 11px; color: var(--gris); margin-bottom: 8px;
+      font-weight: 500; text-transform: uppercase; letter-spacing: .04em;
+    }
+    .alt-liste { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+    .alt-option {
+      display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center;
+      width: 100%; min-height: 72px; padding: 10px 12px;
+      background: #fff; border: 1.5px solid rgba(0,0,0,.1); border-radius: var(--r);
+      font-family: var(--sans); text-align: left; color: var(--noir);
+      cursor: pointer; transition: var(--trans);
+    }
+    .alt-option:hover {
+      border-color: var(--or); box-shadow: 0 2px 12px rgba(201,168,76,.18);
+    }
+    .alt-option .alt-img {
+      width: 56px; height: 56px; border-radius: 8px; background: var(--gris-l);
+      overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 22px;
+    }
+    .alt-option .alt-img img { width: 100%; height: 100%; object-fit: cover; }
+    .alt-info { min-width: 0; }
+    .alt-info > span { display: block; }
+    .alt-nom { font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+    .alt-ecart { font-size: 11px; color: var(--gris); margin-top: 2px; }
+    .alt-prix { font-family: var(--serif); font-size: 16px; color: var(--encre); white-space: nowrap; }
+    .indispo-note { font-size: 12px; color: var(--gris); line-height: 1.6; margin-bottom: 18px; }
+    .btn-retirer {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 10px 18px; background: #fff; color: var(--rouge);
+      border: 1.5px solid rgba(192,57,43,.35); border-radius: var(--r);
+      font-family: var(--sans); font-size: 14px; font-weight: 500;
+      cursor: pointer; transition: var(--trans);
+    }
+    .btn-retirer:hover { border-color: var(--rouge); background: #fdf3f2; }
+
+    /* Résumé : produits retirés et remplacements */
+    .panier-groupe-titre {
+      font-size: 11px; color: var(--gris); margin: 18px 0 2px;
+      font-weight: 500; text-transform: uppercase; letter-spacing: .04em;
+    }
+    /* Pas d'opacité sur le texte : on garde un contraste AA */
+    .panier-item.retire .panier-img { opacity: .45; }
+    .panier-item.retire .panier-nom,
+    .panier-item.retire .panier-prix { color: var(--gris); }
+    .panier-item.retire .panier-prix { text-decoration: line-through; }
+    .panier-item .produit-ref,
+    .indispo-produit .produit-ref,
+    .alt-info .produit-ref { font-size: 11px; }
+    .panier-remplace { font-size: 11px; color: var(--gris); margin-top: 2px; }
+    .resume-alerte {
+      font-size: 12px; color: #7a5c1a; background: var(--or-light);
+      border-radius: var(--r); padding: 10px 14px; margin-top: 14px;
+    }
+
+    /* Erreur de validation et notification discrète */
+    .modal-erreur {
+      display: none; background: #fbeaea; color: var(--rouge);
+      border-radius: 12px; padding: 12px 14px; font-size: 13px; margin-bottom: 18px;
+    }
+    .modal-erreur.visible { display: block; }
+    #toast {
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+      z-index: 1300; max-width: min(520px, calc(100% - 32px));
+      background: var(--encre); color: #fff; border-radius: var(--r);
+      padding: 12px 16px; font-size: 12px; line-height: 1.5;
+      box-shadow: var(--shadow-lg); display: none;
+    }
+    #toast.visible { display: block; }
     .resume-note {
       font-size: 12px; color: var(--gris); margin-bottom: 16px;
     }
@@ -428,6 +573,8 @@
       cursor: pointer; transition: var(--trans);
     }
     .btn-success:hover { background: #165a30; box-shadow: var(--shadow); }
+    .btn-success:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-success:disabled:hover { background: var(--vert); box-shadow: none; }
 
     /* Compteur panier header */
     .panier-count {
@@ -468,7 +615,11 @@
     @media (max-width: 720px) {
       .produits-toolbar { grid-template-columns: 1fr; }
       .produit-row { grid-template-columns: 56px 1fr; }
-      .produit-row .produit-prix { grid-column: 2; }
+      .produit-row-side { grid-column: 2; align-items: flex-start; }
+      .produit-row-etat .btn-annuler-etat { width: 100%; margin-left: 0; }
+      .alt-option { grid-template-columns: 48px 1fr; }
+      .alt-option .alt-img { width: 48px; height: 48px; }
+      .alt-option .alt-prix { grid-column: 2; }
       .resume-headline { align-items: flex-start; }
     }
     @media (min-width: 900px) {
@@ -683,12 +834,28 @@
     <div class="modal-alert">
       Vérifiez les produits recommandés avant de confirmer. Le bon sera imprimé par la caisse.
     </div>
+    <div class="modal-erreur" id="confirm-erreur" role="alert"></div>
     <div class="modal-actions">
       <button type="button" class="btn-ghost" onclick="fermerConfirmationValidation()">Annuler</button>
       <button type="button" class="btn-success" id="confirm-submit-btn" onclick="confirmerEtValiderConseil()">Confirmer et envoyer en caisse</button>
     </div>
   </div>
 </div>
+
+<div class="modal-backdrop" id="indispo-modal" aria-hidden="true">
+  <div class="modal-card modal-indispo" role="dialog" aria-modal="true" aria-labelledby="indispo-title">
+    <div class="modal-title" id="indispo-title">Produit indisponible</div>
+    <div class="indispo-produit" id="indispo-produit"></div>
+    <div id="indispo-alternatives"></div>
+    <div class="indispo-note" id="indispo-note"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" onclick="fermerIndispo()">Annuler</button>
+      <button type="button" class="btn-retirer" id="indispo-retirer-btn" onclick="retirerProduitIndispo()">Retirer ce produit</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
 
 <!-- Écran succès -->
 <div id="ecran-succes">
@@ -710,6 +877,11 @@
   };
   const PDV_ID = {% if point_de_vente %}{{ point_de_vente.id }}{% else %}null{% endif %};
   const CSRF   = "{{ csrf_token }}";
+  // Droits de la vendeuse sur les produits en rupture (la vraie vérification est côté serveur)
+  const DROITS = {
+    retirer:    {{ peut_retirer|yesno:"true,false" }},
+    substituer: {{ peut_substituer|yesno:"true,false" }},
+  };
 </script>
 
 <script>
@@ -718,9 +890,229 @@ let state = {
   pb:    null,   // { id, label }
   cs:    null,   // { id, label }
   articles: [],  // articles recommandes pour la combinaison choisie
+  indispo: {},   // { [article_id]: { statut: 'retire' } | { statut: 'remplace', substitut: {...} } }
   viewMode: 'grid',
   step:  1,
 };
+
+const PEUT_SIGNALER = DROITS.retirer || DROITS.substituer;
+
+/* ── Utilitaires d'affichage ──────────────────────────── */
+function echapperHtml(valeur) {
+  return String(valeur ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function formaterPrix(prix) {
+  return Number(prix || 0).toLocaleString('fr-FR') + ' FCFA';
+}
+
+function imageProduitHtml(p, avecAlt) {
+  return p.image_url
+    ? `<img src="${echapperHtml(p.image_url)}" alt="${avecAlt ? echapperHtml(p.nom) : ''}" loading="lazy" onerror="this.style.display='none'">`
+    : `<span class="no-img">🧴</span>`;
+}
+
+/* ── Produits indisponibles : décisions de la vendeuse ── */
+function trouverArticle(id) {
+  return state.articles.find(a => String(a.id) === String(id)) || null;
+}
+
+function getDecision(articleId) {
+  return state.indispo[articleId] || null;
+}
+
+function alternativesProposables(article) {
+  return DROITS.substituer ? (article.alternatives || []) : [];
+}
+
+// Produits réellement vendus : produit prévu, ou son substitut ; les retirés sont exclus
+function produitsVendus() {
+  const vendus = [];
+  state.articles.forEach(a => {
+    const d = getDecision(a.id);
+    if (!d) vendus.push({ produit: a, prevu: a });
+    else if (d.statut === 'remplace') vendus.push({ produit: d.substitut, prevu: a });
+  });
+  return vendus;
+}
+
+function totalVendus() {
+  return produitsVendus().reduce((s, v) => s + Number(v.produit.prix || 0), 0);
+}
+
+function compterDecisions() {
+  let retires = 0;
+  let remplaces = 0;
+  state.articles.forEach(a => {
+    const d = getDecision(a.id);
+    if (d && d.statut === 'retire') retires += 1;
+    if (d && d.statut === 'remplace') remplaces += 1;
+  });
+  return { retires, remplaces };
+}
+
+function construirePayloadProduits() {
+  return state.articles.map(a => {
+    const d = getDecision(a.id);
+    if (!d) return { article_id: a.id, statut: 'conseille' };
+    if (d.statut === 'retire') return { article_id: a.id, statut: 'retire' };
+    return { article_id: a.id, statut: 'remplace', substitut_id: d.substitut.id };
+  });
+}
+
+// Après un rechargement des recommandations : ne garder que les décisions encore valables
+function nettoyerDecisions() {
+  const valides = {};
+  state.articles.forEach(a => {
+    const d = state.indispo[a.id];
+    if (!d) return;
+    if (d.statut === 'retire' && DROITS.retirer) {
+      valides[a.id] = d;
+    } else if (d.statut === 'remplace') {
+      const alt = alternativesProposables(a).find(x => String(x.id) === String(d.substitut.id));
+      if (alt) valides[a.id] = { statut: 'remplace', substitut: alt };
+    }
+  });
+  state.indispo = valides;
+}
+
+function rafraichirApresDecision(article) {
+  afficherArticles();
+  mettreAJourBadge();
+  if (state.step === 4) afficherPanier();
+  // Rendre le focus à la carte concernée (bouton « Annuler » ou « Indisponible »)
+  const conteneur = document.getElementById(state.viewMode === 'list' ? 'produits-list' : 'produits-grid');
+  conteneur.querySelector(`button[data-id="${article.id}"]`)?.focus();
+}
+
+let indispoArticleId = null;
+
+function ouvrirIndispo(article) {
+  indispoArticleId = article.id;
+
+  document.getElementById('indispo-produit').innerHTML = `
+    <div class="panier-img">${imageProduitHtml(article, false)}</div>
+    <div class="panier-info">
+      <div class="produit-ref">${echapperHtml(article.ref)}</div>
+      <div class="indispo-produit-nom">${echapperHtml(article.nom)}</div>
+    </div>
+    <div class="panier-prix">${formaterPrix(article.prix)}</div>`;
+
+  const zoneAlt = document.getElementById('indispo-alternatives');
+  const alternatives = alternativesProposables(article);
+  if (DROITS.substituer && alternatives.length) {
+    zoneAlt.innerHTML = `
+      <div class="modal-section-titre">Remplacer par une alternative validée</div>
+      <div class="alt-liste">
+        ${alternatives.map(alt => {
+          const ecart = Number(alt.prix || 0) - Number(article.prix || 0);
+          const ecartTxt = ecart === 0
+            ? 'Même prix que le produit prévu'
+            : `${ecart > 0 ? '+' : '−'}${formaterPrix(Math.abs(ecart))} par rapport au produit prévu`;
+          return `
+            <button type="button" class="alt-option" data-alt-id="${echapperHtml(alt.id)}">
+              <span class="alt-img">${imageProduitHtml(alt, false)}</span>
+              <span class="alt-info">
+                <span class="produit-ref">${echapperHtml(alt.ref)}</span>
+                <span class="alt-nom">${echapperHtml(alt.nom)}</span>
+                <span class="alt-ecart">${ecartTxt}</span>
+              </span>
+              <span class="alt-prix">${formaterPrix(alt.prix)}</span>
+            </button>`;
+        }).join('')}
+      </div>`;
+  } else if (DROITS.substituer) {
+    zoneAlt.innerHTML = '<div class="indispo-note">Aucune alternative validée n\'est prévue pour ce produit.</div>';
+  } else {
+    zoneAlt.innerHTML = '';
+  }
+
+  document.getElementById('indispo-note').textContent = DROITS.retirer
+    ? 'Un produit retiré ne figurera pas sur le bon de caisse.'
+    : '';
+  document.getElementById('indispo-note').style.display = DROITS.retirer ? 'block' : 'none';
+  document.getElementById('indispo-retirer-btn').style.display = DROITS.retirer ? 'inline-flex' : 'none';
+
+  const modal = document.getElementById('indispo-modal');
+  modal.classList.add('visible');
+  modal.setAttribute('aria-hidden', 'false');
+  const premier = modal.querySelector('.alt-option') || document.getElementById('indispo-retirer-btn');
+  (premier && premier.style.display !== 'none' ? premier : modal.querySelector('.btn-ghost')).focus();
+}
+
+function fermerIndispo() {
+  const modal = document.getElementById('indispo-modal');
+  const etaitOuverte = modal.classList.contains('visible');
+  modal.classList.remove('visible');
+  modal.setAttribute('aria-hidden', 'true');
+  const article = trouverArticle(indispoArticleId);
+  indispoArticleId = null;
+  if (etaitOuverte && article) {
+    const conteneur = document.getElementById(state.viewMode === 'list' ? 'produits-list' : 'produits-grid');
+    conteneur.querySelector(`button[data-id="${article.id}"]`)?.focus();
+  }
+}
+
+function choisirAlternative(altId) {
+  const article = trouverArticle(indispoArticleId);
+  if (!article || !DROITS.substituer) return;
+  const alt = alternativesProposables(article).find(x => String(x.id) === String(altId));
+  if (!alt) return;
+  state.indispo[article.id] = { statut: 'remplace', substitut: alt };
+  fermerIndispo();
+  rafraichirApresDecision(article);
+}
+
+function retirerProduitIndispo() {
+  const article = trouverArticle(indispoArticleId);
+  if (!article || !DROITS.retirer) return;
+  state.indispo[article.id] = { statut: 'retire' };
+  fermerIndispo();
+  rafraichirApresDecision(article);
+}
+
+function annulerDecision(article) {
+  delete state.indispo[article.id];
+  rafraichirApresDecision(article);
+}
+
+function boutonIndispoHtml(a) {
+  // Sans droit de retrait, le bouton n'a de sens que s'il existe une alternative à proposer
+  const peutAgir = DROITS.retirer || alternativesProposables(a).length > 0;
+  if (!PEUT_SIGNALER || !peutAgir || getDecision(a.id)) return '';
+  return `<button type="button" class="btn-indispo" data-action="indispo" data-id="${echapperHtml(a.id)}"
+            aria-label="Produit indisponible : ${echapperHtml(a.nom)}">⊘ Indisponible</button>`;
+}
+
+function etatDecisionHtml(a) {
+  const d = getDecision(a.id);
+  if (!d) return '';
+  const annuler = `<button type="button" class="btn-annuler-etat" data-action="annuler" data-id="${echapperHtml(a.id)}"
+            aria-label="Annuler et remettre ${echapperHtml(a.nom)} dans le conseil">↺ Annuler</button>`;
+  if (d.statut === 'retire') {
+    return `
+      <div class="produit-etat retire">
+        <span class="etat-label">Retiré</span>
+        <span class="etat-note">Ne figurera pas sur le bon</span>
+        ${annuler}
+      </div>`;
+  }
+  const s = d.substitut;
+  return `
+    <div class="produit-etat remplace">
+      <span class="etat-label">Remplacé par</span>
+      <div class="etat-substitut">
+        <div class="etat-substitut-img">${imageProduitHtml(s, false)}</div>
+        <div class="etat-substitut-info">
+          <div class="etat-substitut-nom">${echapperHtml(s.nom)}</div>
+          <div class="etat-substitut-prix">${formaterPrix(s.prix)}</div>
+        </div>
+      </div>
+      ${annuler}
+    </div>`;
+}
 
 /* ── Stepper ──────────────────────────────────────────── */
 function goStep(n) {
@@ -787,6 +1179,7 @@ function selectPb(el) {
   // Réinitialiser le reste si on change de problématique
   state.cs = null;
   state.articles = [];
+  state.indispo = {};
   document.getElementById('btn-step2').disabled = true;
   document.querySelectorAll('.classe-card').forEach(c => c.classList.remove('selected'));
   mettreAJourBadge();
@@ -802,6 +1195,9 @@ function selectCs(el) {
   }
   document.querySelectorAll('.classe-card').forEach(c => c.classList.remove('selected'));
   el.classList.add('selected');
+  if (!state.cs || String(state.cs.id) !== String(el.dataset.id)) {
+    state.indispo = {};  // autre combinaison : les décisions précédentes ne s'appliquent plus
+  }
   state.cs = { id: el.dataset.id, label: el.dataset.label };
   document.getElementById('btn-step2').disabled = false;
 }
@@ -821,7 +1217,8 @@ function getFilteredArticles() {
   const sortBy = document.getElementById('produit-sort').value;
 
   const filtered = state.articles.filter(article => {
-    const haystack = `${article.ref} ${article.nom}`.toLowerCase();
+    const substitut = getDecision(article.id)?.substitut;
+    const haystack = `${article.ref} ${article.nom} ${substitut ? `${substitut.ref} ${substitut.nom}` : ''}`.toLowerCase();
     const prix = Number(article.prix || 0);
     if (q && !haystack.includes(q)) return false;
     if (prix < prixMin) return false;
@@ -857,8 +1254,9 @@ async function chargerRecommandations() {
     if (!resp.ok) throw new Error('Erreur réseau');
     const data = await resp.json();
     state.articles = data.articles || [];
+    nettoyerDecisions();
 
-    // Mettre en cache pour le mode hors-ligne
+    // Mettre en cache pour le mode hors-ligne (alternatives comprises)
     cacheRecommandations(state.pb.id, state.cs.id, state.articles);
 
     afficherArticles();
@@ -868,10 +1266,12 @@ async function chargerRecommandations() {
     const cached = getCacheRecommandations(state.pb.id, state.cs.id);
     if (cached) {
       state.articles = cached;
+      nettoyerDecisions();
       afficherArticles();
       mettreAJourBadge();
     } else {
       state.articles = [];
+      state.indispo = {};
       mettreAJourBadge();
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1"><div class="es-icon">⚠️</div><p>Impossible de charger les produits.<br>Vérifiez la connexion réseau.</p></div>';
     }
@@ -900,48 +1300,59 @@ function afficherArticles() {
   }
 
   grid.innerHTML = articles.map(a => {
-    const imgHtml  = a.image_url
-      ? `<img src="${a.image_url}" alt="${a.nom}" loading="lazy" onerror="this.style.display='none'">`
-      : `<span class="no-img">🧴</span>`;
-    const prixFmt  = Number(a.prix).toLocaleString('fr-FR') + ' FCFA';
+    const d = getDecision(a.id);
+    const classeEtat = d ? ` is-${d.statut}` : '';
+    const actions = etatDecisionHtml(a) || boutonIndispoHtml(a);
 
     return `
-      <div class="produit-card" id="pc-${a.id}">
-        <div class="produit-img">${imgHtml}</div>
+      <div class="produit-card${classeEtat}" id="pc-${echapperHtml(a.id)}">
+        <div class="produit-img">${imageProduitHtml(a, true)}</div>
         <div class="produit-body">
-          <div class="produit-ref">${a.ref}</div>
-          <div class="produit-nom">${a.nom}</div>
-          <div class="produit-prix">${prixFmt}</div>
+          <div class="produit-ref">${echapperHtml(a.ref)}</div>
+          <div class="produit-nom">${echapperHtml(a.nom)}</div>
+          <div class="produit-prix">${formaterPrix(a.prix)}</div>
           <div class="produit-tagline">Recommandé pour ce profil client</div>
         </div>
+        ${actions ? `<div class="produit-actions">${actions}</div>` : ''}
       </div>`;
   }).join('');
 
   list.innerHTML = articles.map(a => {
-    const imgHtml  = a.image_url
-      ? `<img src="${a.image_url}" alt="${a.nom}" loading="lazy" onerror="this.style.display='none'">`
-      : `<span class="no-img">🧴</span>`;
-    const prixFmt  = Number(a.prix).toLocaleString('fr-FR') + ' FCFA';
+    const d = getDecision(a.id);
+    const classeEtat = d ? ` is-${d.statut}` : '';
+    const etat = etatDecisionHtml(a);
     return `
-      <div class="produit-row">
-        <div class="produit-img">${imgHtml}</div>
+      <div class="produit-row${classeEtat}">
+        <div class="produit-img">${imageProduitHtml(a, true)}</div>
         <div class="produit-row-meta">
-          <div class="produit-row-code"><span class="code-pill">${a.ref}</span></div>
-          <div class="produit-nom">${a.nom}</div>
+          <div class="produit-row-code"><span class="code-pill">${echapperHtml(a.ref)}</span></div>
+          <div class="produit-nom">${echapperHtml(a.nom)}</div>
           <div class="produit-row-tagline">Recommandé pour cette combinaison</div>
         </div>
-        <div class="produit-prix">${prixFmt}</div>
+        <div class="produit-row-side">
+          <div class="produit-prix">${formaterPrix(a.prix)}</div>
+          ${boutonIndispoHtml(a)}
+        </div>
+        ${etat ? `<div class="produit-row-etat">${etat}</div>` : ''}
       </div>`;
   }).join('');
 
-  document.getElementById('sel-count').textContent = `${articles.length} produit(s) visibles / ${state.articles.length} recommandé(s)`;
+  const { retires, remplaces } = compterDecisions();
+  const detailIndispo = (retires || remplaces)
+    ? ` · ${produitsVendus().length} à vendre` +
+      (remplaces ? ` · ${remplaces} remplacé(s)` : '') +
+      (retires ? ` · ${retires} retiré(s)` : '')
+    : '';
+  document.getElementById('sel-count').textContent =
+    `${articles.length} produit(s) visibles / ${state.articles.length} recommandé(s)${detailIndispo}`;
 }
 
 function mettreAJourBadge() {
   const badge = document.getElementById('panier-badge');
-  if (state.articles.length > 0) {
+  const nbVendus = produitsVendus().length;
+  if (nbVendus > 0) {
     badge.style.display = 'flex';
-    badge.textContent = state.articles.length;
+    badge.textContent = nbVendus;
   } else {
     badge.style.display = 'none';
   }
@@ -963,40 +1374,67 @@ function afficherPanier() {
     return;
   }
 
-  const total = state.articles.reduce((s, p) => s + p.prix, 0);
-  resumeBadge.textContent = `${state.articles.length} produit(s) recommandés`;
-  const items = state.articles.map(p => {
-    const prixFmt = Number(p.prix).toLocaleString('fr-FR') + ' FCFA';
-    const imgHtml = p.image_url
-      ? `<img src="${p.image_url}" alt="" onerror="this.style.display='none'">`
-      : '🧴';
-    return `
+  const vendus = produitsVendus();
+  const total = totalVendus();
+  const { retires, remplaces } = compterDecisions();
+  resumeBadge.textContent = (retires || remplaces)
+    ? `${vendus.length} produit(s) à vendre`
+    : `${vendus.length} produit(s) recommandés`;
+
+  const items = vendus.map(({ produit, prevu }) => `
       <div class="panier-item">
-        <div class="panier-img">${imgHtml}</div>
+        <div class="panier-img">${imageProduitHtml(produit, false)}</div>
         <div class="panier-info">
-          <div class="produit-ref">${p.ref}</div>
-          <div class="panier-nom">${p.nom}</div>
+          <div class="produit-ref">${echapperHtml(produit.ref)}</div>
+          <div class="panier-nom">${echapperHtml(produit.nom)}</div>
+          ${produit !== prevu ? `<div class="panier-remplace">En remplacement de ${echapperHtml(prevu.nom)}</div>` : ''}
         </div>
-        <div class="panier-prix">${prixFmt}</div>
-      </div>`;
-  }).join('');
+        <div class="panier-prix">${formaterPrix(produit.prix)}</div>
+      </div>`).join('');
+
+  const articlesRetires = state.articles.filter(a => getDecision(a.id)?.statut === 'retire');
+  const itemsRetires = articlesRetires.length ? `
+    <div class="panier-groupe-titre">Retiré(s) — ne figureront pas sur le bon</div>
+    ${articlesRetires.map(a => `
+      <div class="panier-item retire">
+        <div class="panier-img">${imageProduitHtml(a, false)}</div>
+        <div class="panier-info">
+          <div class="produit-ref">${echapperHtml(a.ref)}</div>
+          <div class="panier-nom">${echapperHtml(a.nom)}</div>
+        </div>
+        <div class="panier-prix">${formaterPrix(a.prix)}</div>
+      </div>`).join('')}` : '';
+
+  const aucunVendu = !vendus.length
+    ? `<div class="resume-alerte" role="status">Aucun produit à vendre : tous les produits ont été retirés.
+         Revenez aux produits pour annuler un retrait avant de valider.</div>`
+    : '';
 
   cont.innerHTML = `
     ${items}
+    ${itemsRetires}
     <div class="total-row">
       <span class="total-label">Total estimé</span>
-      <span class="total-montant">${total.toLocaleString('fr-FR')} FCFA</span>
-    </div>`;
+      <span class="total-montant">${formaterPrix(total)}</span>
+    </div>
+    ${aucunVendu}`;
 
   btnVal.style.display = 'inline-flex';
+  btnVal.disabled = vendus.length === 0;
 }
 
 function ouvrirConfirmationValidation() {
-  if (!state.articles.length || !state.pb || !state.cs) return;
+  const vendus = produitsVendus();
+  if (!vendus.length || !state.pb || !state.cs) return;
 
-  const total = state.articles.reduce((s, p) => s + p.prix, 0);
+  const { retires, remplaces } = compterDecisions();
+  const details = [];
+  if (remplaces) details.push(`${remplaces} remplacé(s)`);
+  if (retires) details.push(`${retires} retiré(s)`);
   document.getElementById('confirm-text').textContent =
-    `Vous allez enregistrer ${state.articles.length} produit(s) pour ${state.pb.label} / ${state.cs.label}, pour un total estimé de ${total.toLocaleString('fr-FR')} FCFA.`;
+    `Vous allez enregistrer ${vendus.length} produit(s) à vendre${details.length ? ` (${details.join(', ')})` : ''} ` +
+    `pour ${state.pb.label} / ${state.cs.label}, pour un total estimé de ${formaterPrix(totalVendus())}.`;
+  masquerErreurValidation();
   document.getElementById('confirm-modal').classList.add('visible');
   document.getElementById('confirm-modal').setAttribute('aria-hidden', 'false');
 }
@@ -1004,6 +1442,29 @@ function ouvrirConfirmationValidation() {
 function fermerConfirmationValidation() {
   document.getElementById('confirm-modal').classList.remove('visible');
   document.getElementById('confirm-modal').setAttribute('aria-hidden', 'true');
+}
+
+function afficherErreurValidation(message) {
+  const zone = document.getElementById('confirm-erreur');
+  zone.textContent = message;
+  zone.classList.add('visible');
+}
+
+function masquerErreurValidation() {
+  const zone = document.getElementById('confirm-erreur');
+  zone.textContent = '';
+  zone.classList.remove('visible');
+}
+
+function messageErreurServeur(resp, data) {
+  if (data && data.erreur) return data.erreur;
+  if (resp.status === 403) {
+    return 'Action refusée par le serveur. Votre session a peut-être expiré : rechargez la page et réessayez.';
+  }
+  if (resp.ok) {
+    return 'Réponse inattendue du serveur. Votre session a peut-être expiré : rechargez la page et réessayez.';
+  }
+  return `Le serveur a refusé l'enregistrement (erreur ${resp.status}). Réessayez ou prévenez votre responsable.`;
 }
 
 async function confirmerEtValiderConseil() {
@@ -1020,13 +1481,18 @@ async function confirmerEtValiderConseil() {
 }
 
 /* ── Valider le conseil ───────────────────────────────── */
-async function validerConseil() {
-  if (!state.articles.length || !state.pb || !state.cs) return;
+// Codes renvoyés par le proxy quand l'application est injoignable : traités comme une coupure réseau
+const STATUTS_INJOIGNABLE = [502, 503, 504];
 
+async function validerConseil() {
+  const vendus = produitsVendus();
+  if (!vendus.length || !state.pb || !state.cs) return;
+
+  masquerErreurValidation();
   const payload = {
     problematique_id:  state.pb.id,
     classe_sociale_id: state.cs.id,
-    article_ids:       state.articles.map(p => p.id),
+    produits:          construirePayloadProduits(),
     point_de_vente_id: PDV_ID,
     hors_ligne:        !navigator.onLine,
   };
@@ -1035,8 +1501,9 @@ async function validerConseil() {
   let numeroBc = null;
 
   if (navigator.onLine) {
+    let resp = null;
     try {
-      const resp = await fetch(URLS.conseil, {
+      resp = await fetch(URLS.conseil, {
         method:  'POST',
         headers: {
           'Content-Type':     'application/json',
@@ -1045,25 +1512,35 @@ async function validerConseil() {
         },
         body: JSON.stringify(payload),
       });
-      const data = await resp.json();
-      succes = data.succes === true;
-      numeroBc = data.numero_bc || null;
     } catch (e) {
-      succes = false;
+      resp = null;  // erreur réseau : le conseil part en file hors ligne
+    }
+
+    if (resp && !STATUTS_INJOIGNABLE.includes(resp.status)) {
+      let data = null;
+      try { data = await resp.json(); } catch (e) { data = null; }
+      if (resp.ok && data && data.succes === true) {
+        succes = true;
+        numeroBc = data.numero_bc || null;
+      } else {
+        // Refus du serveur (400/403…) : ne pas mettre en file, la vendeuse doit corriger
+        afficherErreurValidation(messageErreurServeur(resp, data));
+        return;
+      }
     }
   }
 
   if (!succes) {
     // Stocker en file d'attente hors-ligne
-    sauvegarderHorsLigne(payload);
+    sauvegarderHorsLigne({ ...payload, hors_ligne: true });
   }
 
   fermerConfirmationValidation();
 
   // Afficher l'écran succès
-  const total = state.articles.reduce((s, p) => s + p.prix, 0);
+  const total = totalVendus();
   document.getElementById('succes-detail').textContent =
-    `${state.articles.length} produit(s) · ${total.toLocaleString('fr-FR')} FCFA` +
+    `${vendus.length} produit(s) · ${formaterPrix(total)}` +
     (succes
       ? ` · Bon ${numeroBc || ''} envoyé en caisse`
       : ' · Sera envoyé en caisse à la reconnexion');
@@ -1073,7 +1550,7 @@ async function validerConseil() {
 }
 
 function nouveauConseil() {
-  state = { pb: null, cs: null, articles: [], viewMode: 'grid', step: 1 };
+  state = { pb: null, cs: null, articles: [], indispo: {}, viewMode: 'grid', step: 1 };
   document.querySelector('.app-wrap').style.display = 'flex';
   document.getElementById('ecran-succes').style.display = 'none';
   document.querySelectorAll('.chip').forEach(c => c.classList.remove('selected'));
@@ -1089,6 +1566,7 @@ function nouveauConseil() {
   resetClasseCounts();
   mettreAJourBadge();
   fermerConfirmationValidation();
+  fermerIndispo();
   goStep(1);
 }
 
@@ -1100,6 +1578,28 @@ document.getElementById('confirm-modal').addEventListener('click', (event) => {
   if (event.target.id === 'confirm-modal') {
     fermerConfirmationValidation();
   }
+});
+
+// Boutons « Indisponible » / « Annuler » des cartes (délégation : les cartes sont regénérées)
+document.getElementById('produits-panel').addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-action]');
+  if (!btn) return;
+  const article = trouverArticle(btn.dataset.id);
+  if (!article) return;
+  if (btn.dataset.action === 'indispo') ouvrirIndispo(article);
+  else if (btn.dataset.action === 'annuler') annulerDecision(article);
+});
+document.getElementById('indispo-alternatives').addEventListener('click', (event) => {
+  const option = event.target.closest('button[data-alt-id]');
+  if (option) choisirAlternative(option.dataset.altId);
+});
+document.getElementById('indispo-modal').addEventListener('click', (event) => {
+  if (event.target.id === 'indispo-modal') fermerIndispo();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (document.getElementById('indispo-modal').classList.contains('visible')) fermerIndispo();
+  else if (document.getElementById('confirm-modal').classList.contains('visible')) fermerConfirmationValidation();
 });
 
 /* ── Mode hors-ligne ──────────────────────────────────── */
@@ -1129,17 +1629,68 @@ function sauvegarderHorsLigne(payload) {
   } catch(e) {}
 }
 
-async function syncQueue() {
+// Retire de la file les n premiers éléments (ceux envoyés), en gardant ceux ajoutés entre-temps
+function retirerDeLaFile(n) {
   try {
     const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
-    if (!queue.length) return;
+    const restants = Array.isArray(queue) ? queue.slice(n) : [];
+    if (restants.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(restants));
+    else localStorage.removeItem(QUEUE_KEY);
+  } catch(e) {}
+}
+
+let toastTimer = null;
+function afficherToast(message) {
+  const toast = document.getElementById('toast');
+  toast.textContent = message;
+  toast.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('visible'), 10000);
+}
+
+let syncEnCours = false;
+async function syncQueue() {
+  if (syncEnCours) return;
+  let queue;
+  try {
+    queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+  } catch(e) { return; }
+  if (!Array.isArray(queue) || !queue.length) return;
+
+  syncEnCours = true;
+  try {
     const resp = await fetch(URLS.sync, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      headers: {
+        'Content-Type':     'application/json',
+        'X-CSRFToken':      CSRF,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({ conseils: queue }),
     });
-    if (resp.ok) localStorage.removeItem(QUEUE_KEY);
-  } catch(e) {}
+    if (!resp.ok) return;  // nouvel essai à la prochaine reconnexion ou au prochain chargement
+    let data = null;
+    try { data = await resp.json(); } catch(e) { data = null; }
+    // Réponse inattendue (ex. page de connexion après expiration de session) : garder la file
+    if (!data || typeof data.syncs_ok !== 'number') return;
+
+    // Le serveur a traité chaque élément : les refusés ne seront pas renvoyés (ils le seraient à nouveau)
+    retirerDeLaFile(queue.length);
+    const erreurs = Array.isArray(data.erreurs) ? data.erreurs : [];
+    const nbRefuses = Number(data.syncs_ko) || erreurs.length;
+    if (nbRefuses > 0) {
+      console.warn('Synchronisation hors ligne : conseil(s) refusé(s) par le serveur', erreurs);
+      const extrait = erreurs.slice(0, 3).join(' · ');
+      afficherToast(
+        `${nbRefuses} conseil(s) enregistré(s) hors ligne n'ont pas pu être envoyés en caisse` +
+        (extrait ? ` : ${extrait}` : '.')
+      );
+    }
+  } catch(e) {
+    // Erreur réseau : la file est conservée
+  } finally {
+    syncEnCours = false;
+  }
 }
 
 function majAffichageOffline() {

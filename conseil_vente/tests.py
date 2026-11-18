@@ -1,13 +1,15 @@
 import json
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
 
 from .models import (
-    AffectationPDV, Article, ClasseSociale, ConseilArticle, ConseilEffectue,
-    GROUPE_CAISSIERE, PointDeVente, Problematique,
+    AffectationPDV, AlternativeRecommandation, Article, ClasseSociale, ConseilArticle,
+    ConseilEffectue, GROUPE_CAISSIERE, ParametreApplication, PERM_RETIRER_PRODUIT,
+    PERM_SUBSTITUER_PRODUIT, PointDeVente, Problematique, Recommandation,
 )
 
 
@@ -159,3 +161,342 @@ class CaisseTests(TestCase):
         self.assertEqual(self._changer_statut(conseil_ailleurs, 'imprime').status_code, 404)
         reponse = self.client.get(reverse('conseil_vente:imprimer_conseil', args=[conseil_ailleurs.id]))
         self.assertEqual(reponse.status_code, 404)
+
+
+class ProduitsIndisponiblesTests(TestCase):
+    """Retrait et substitution d'un produit indisponible au moment de valider le conseil."""
+
+    def setUp(self):
+        self.pdv = PointDeVente.objects.create(nom='Mokolo')
+        self.pb  = Problematique.objects.create(libelle='Peau grasse')
+        self.cs  = ClasseSociale.objects.create(code='CS-B', libelle='Milieu de gamme')
+
+        self.creme  = Article.objects.create(ref_nirgescom='A1', designation='Crème', prix_detail=5000)
+        self.savon  = Article.objects.create(ref_nirgescom='A2', designation='Savon', prix_detail=3000)
+        self.lotion = Article.objects.create(ref_nirgescom='A3', designation='Lotion', prix_detail=2000)
+        self.reco_creme = Recommandation.objects.create(
+            problematique=self.pb, classe_sociale=self.cs, article=self.creme, ordre=0)
+        Recommandation.objects.create(problematique=self.pb, classe_sociale=self.cs, article=self.savon, ordre=1)
+        Recommandation.objects.create(problematique=self.pb, classe_sociale=self.cs, article=self.lotion, ordre=2)
+
+        self.alt1 = Article.objects.create(ref_nirgescom='B1', designation='Crème bis', prix_detail=4500)
+        self.alt2 = Article.objects.create(ref_nirgescom='B2', designation='Crème ter', prix_detail=6000)
+        self.alt_inactive = Article.objects.create(
+            ref_nirgescom='B3', designation='Crème retirée', prix_detail=4000, actif=False)
+        self.hors_reco = Article.objects.create(ref_nirgescom='X1', designation='Parfum', prix_detail=9000)
+        AlternativeRecommandation.objects.create(recommandation=self.reco_creme, article=self.alt1, ordre=0)
+        AlternativeRecommandation.objects.create(recommandation=self.reco_creme, article=self.alt2, ordre=1)
+        AlternativeRecommandation.objects.create(recommandation=self.reco_creme, article=self.alt_inactive, ordre=2)
+
+        groupe_vendeur = Group.objects.get(name='Vendeur')  # créé par la migration 0005
+        self.vendeuse = User.objects.create_user('vendeuse', password='pass')
+        self.vendeuse.groups.add(groupe_vendeur)
+        AffectationPDV.affecter(self.vendeuse, self.pdv)
+
+        self.conseillere = User.objects.create_user('conseillere', password='pass')
+        self.conseillere.groups.add(groupe_vendeur)
+        self.conseillere.user_permissions.add(
+            Permission.objects.get(codename='substituer_produit_indisponible'))
+        AffectationPDV.affecter(self.conseillere, self.pdv)
+
+        self.sans_droit = User.objects.create_user('sans_droit', password='pass')
+        AffectationPDV.affecter(self.sans_droit, self.pdv)
+
+        self.caissiere = User.objects.create_user('caisse', password='pass')
+        self.caissiere.groups.add(Group.objects.get_or_create(name=GROUPE_CAISSIERE)[0])
+        AffectationPDV.affecter(self.caissiere, self.pdv)
+
+    # ── Outils ──
+
+    def _connecter(self, user):
+        self.client.force_login(user)
+        self.client.get(reverse('conseil_vente:interface'))  # le middleware fixe le PDV en session
+
+    def _corps(self, produits=None, **extra):
+        corps = {'problematique_id': self.pb.id, 'classe_sociale_id': self.cs.id}
+        if produits is not None:
+            corps['produits'] = produits
+        corps.update(extra)
+        return corps
+
+    def _poster(self, corps, url='conseil_vente:api_conseil'):
+        return self.client.post(reverse(url), data=json.dumps(corps), content_type='application/json')
+
+    def _conseille(self, article):
+        return {'article_id': article.id, 'statut': 'conseille'}
+
+    def _retire(self, article):
+        return {'article_id': article.id, 'statut': 'retire'}
+
+    def _remplace(self, article, substitut):
+        return {'article_id': article.id, 'statut': 'remplace', 'substitut_id': substitut.id}
+
+    def _assert_refus(self, reponse, status):
+        self.assertEqual(reponse.status_code, status, reponse.content)
+        self.assertIn('erreur', reponse.json())
+        self.assertFalse(ConseilEffectue.objects.exists())
+
+    # ── Droits ──
+
+    def test_groupe_vendeur_a_le_droit_de_retrait(self):
+        groupe = Group.objects.get(name='Vendeur')
+        self.assertTrue(groupe.permissions.filter(
+            content_type__app_label='conseil_vente', codename='retirer_produit_indisponible').exists())
+        self.assertFalse(groupe.permissions.filter(codename='substituer_produit_indisponible').exists())
+        self.assertTrue(self.vendeuse.has_perm(PERM_RETIRER_PRODUIT))
+        self.assertFalse(self.vendeuse.has_perm(PERM_SUBSTITUER_PRODUIT))
+
+    def test_interface_expose_les_droits(self):
+        self._connecter(self.conseillere)
+        reponse = self.client.get(reverse('conseil_vente:interface'))
+        self.assertTrue(reponse.context['peut_retirer'])
+        self.assertTrue(reponse.context['peut_substituer'])
+
+        self._connecter(self.sans_droit)
+        reponse = self.client.get(reverse('conseil_vente:interface'))
+        self.assertFalse(reponse.context['peut_retirer'])
+        self.assertFalse(reponse.context['peut_substituer'])
+
+    # ── Retrait ──
+
+    def test_retrait_autorise(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps([self._conseille(self.creme), self._retire(self.savon)]))
+        self.assertEqual(reponse.status_code, 200, reponse.content)
+        self.assertEqual(reponse.json()['nb_articles'], 1)
+
+        conseil = ConseilEffectue.objects.get(pk=reponse.json()['conseil_id'])
+        self.assertEqual(
+            dict(conseil.articles.values_list('article_id', 'statut')),
+            {self.creme.id: 'conseille', self.savon.id: 'retire'},
+        )
+
+    def test_retrait_refuse_sans_droit(self):
+        self._connecter(self.sans_droit)
+        reponse = self._poster(self._corps([self._conseille(self.creme), self._retire(self.savon)]))
+        self._assert_refus(reponse, 403)
+
+    def test_tous_retires_refuse(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps([self._retire(self.creme), self._retire(self.savon)]))
+        self._assert_refus(reponse, 400)
+        self.assertIn('Aucun produit à vendre', reponse.json()['erreur'])
+
+    def test_retrait_hors_recommandation_refuse(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps([self._conseille(self.creme), self._retire(self.hors_reco)]))
+        self._assert_refus(reponse, 400)
+
+    # ── Substitution ──
+
+    def test_substitution_autorisee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.alt1), self._conseille(self.savon)]))
+        self.assertEqual(reponse.status_code, 200, reponse.content)
+        self.assertEqual(reponse.json()['nb_articles'], 2)
+
+        ligne = ConseilArticle.objects.get(conseil_id=reponse.json()['conseil_id'], article=self.creme)
+        self.assertEqual(ligne.statut, ConseilArticle.STATUT_REMPLACE)
+        self.assertEqual(ligne.article_substitut, self.alt1)
+
+    def test_substitution_refusee_sans_droit(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.alt1)]))
+        self._assert_refus(reponse, 403)
+
+    def test_substitution_par_article_non_valide_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.hors_reco)]))
+        self._assert_refus(reponse, 400)
+
+    def test_substitution_par_alternative_inactive_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.alt_inactive)]))
+        self._assert_refus(reponse, 400)
+
+    def test_substitution_au_dela_du_maximum_refusee(self):
+        parametres = ParametreApplication.get()
+        parametres.nb_max_alternatives = 1
+        parametres.save()
+        self._connecter(self.conseillere)
+
+        self._assert_refus(self._poster(self._corps([self._remplace(self.creme, self.alt2)])), 400)
+        self.assertEqual(self._poster(self._corps([self._remplace(self.creme, self.alt1)])).status_code, 200)
+
+    def test_substitution_hors_recommandation_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.hors_reco, self.alt1)]))
+        self._assert_refus(reponse, 400)
+
+    def test_substitution_sans_substitut_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([{'article_id': self.creme.id, 'statut': 'remplace'}]))
+        self._assert_refus(reponse, 400)
+
+    # ── Format du corps ──
+
+    def test_statut_inconnu_refuse(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([{'article_id': self.creme.id, 'statut': 'perdu'}]))
+        self._assert_refus(reponse, 400)
+
+    def test_doublon_refuse(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps([self._conseille(self.creme), self._retire(self.creme)]))
+        self._assert_refus(reponse, 400)
+
+    def test_retrocompatibilite_article_ids(self):
+        self._connecter(self.sans_droit)
+        reponse = self._poster(self._corps(article_ids=[self.creme.id, self.savon.id, self.creme.id]))
+        self.assertEqual(reponse.status_code, 200, reponse.content)
+        self.assertEqual(reponse.json()['nb_articles'], 2)
+        conseil = ConseilEffectue.objects.get(pk=reponse.json()['conseil_id'])
+        self.assertEqual(
+            sorted(conseil.articles.values_list('article_id', 'statut')),
+            sorted([(self.creme.id, 'conseille'), (self.savon.id, 'conseille')]),
+        )
+
+    def test_produits_prioritaire_sur_article_ids(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster(self._corps(
+            [self._conseille(self.creme)], article_ids=[self.creme.id, self.savon.id]))
+        self.assertEqual(reponse.json()['nb_articles'], 1)
+
+    # ── Synchronisation hors ligne ──
+
+    def test_sync_avec_un_conseil_refuse(self):
+        self._connecter(self.vendeuse)
+        reponse = self._poster({'conseils': [
+            self._corps([self._conseille(self.creme), self._retire(self.savon)], point_de_vente_id=self.pdv.id),
+            self._corps([self._remplace(self.creme, self.alt1)], point_de_vente_id=self.pdv.id),
+            self._corps(article_ids=[self.lotion.id], point_de_vente_id=self.pdv.id),
+        ]}, url='conseil_vente:api_sync')
+        self.assertEqual(reponse.status_code, 200)
+        resultat = reponse.json()
+        self.assertEqual((resultat['syncs_ok'], resultat['syncs_ko']), (2, 1))
+        self.assertEqual(len(resultat['erreurs']), 1)
+        self.assertIn('Conseil n°2', resultat['erreurs'][0])
+        self.assertEqual(ConseilEffectue.objects.count(), 2)
+        self.assertFalse(ConseilArticle.objects.filter(statut=ConseilArticle.STATUT_REMPLACE).exists())
+
+    # ── API recommandations ──
+
+    def _articles_api(self):
+        reponse = self.client.get(reverse('conseil_vente:api_recommandations'), {
+            'problematique_id': self.pb.id, 'classe_sociale_id': self.cs.id,
+        })
+        self.assertEqual(reponse.status_code, 200)
+        return {article['id']: article for article in reponse.json()['articles']}
+
+    def test_api_recommandations_renvoie_les_alternatives_actives(self):
+        self._connecter(self.sans_droit)
+        articles = self._articles_api()
+        alternatives = articles[self.creme.id]['alternatives']
+        self.assertEqual([a['id'] for a in alternatives], [self.alt1.id, self.alt2.id])
+        self.assertEqual(alternatives[0]['prix'], 4500)
+        self.assertEqual(set(alternatives[0]), {'id', 'ref', 'nom', 'prix', 'sous_famille', 'image_url'})
+        self.assertEqual(articles[self.savon.id]['alternatives'], [])
+        self.assertEqual(
+            [a['id'] for a in alternatives],
+            [a.id for a in self.reco_creme.get_alternatives()],
+        )
+
+    def test_api_recommandations_tronque_au_maximum(self):
+        parametres = ParametreApplication.get()
+        parametres.nb_max_alternatives = 1
+        parametres.save()
+        self._connecter(self.sans_droit)
+        alternatives = self._articles_api()[self.creme.id]['alternatives']
+        self.assertEqual([a['id'] for a in alternatives], [self.alt1.id])
+
+    def test_api_recommandations_sans_prix_confidentiels(self):
+        Article.objects.filter(pk=self.alt1.pk).update(prix_achat=1234, prix_revient=1500)
+        self._connecter(self.sans_droit)
+        reponse = self.client.get(reverse('conseil_vente:api_recommandations'), {
+            'problematique_id': self.pb.id, 'classe_sociale_id': self.cs.id,
+        })
+        self.assertNotContains(reponse, 'prix_achat')
+        self.assertNotContains(reponse, 'prix_revient')
+        self.assertNotContains(reponse, '1234')
+
+    # ── Caisse et bon imprimé ──
+
+    def _conseil_avec_rupture(self):
+        """Crème remplacée par Crème bis, Savon retiré, Lotion conseillée."""
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([
+            self._remplace(self.creme, self.alt1), self._retire(self.savon), self._conseille(self.lotion),
+        ]))
+        self.assertEqual(reponse.status_code, 200, reponse.content)
+        return ConseilEffectue.objects.get(pk=reponse.json()['conseil_id'])
+
+    def test_totaux_caisse_sur_les_produits_vendus(self):
+        conseil = self._conseil_avec_rupture()
+        self._connecter(self.caissiere)
+        bon = self.client.get(reverse('conseil_vente:api_caisse_bons')).json()['en_attente'][0]
+        self.assertEqual(bon['id'], conseil.id)
+        self.assertEqual(bon['nb_articles'], 2)
+        self.assertEqual(bon['total'], 4500 + 2000)
+
+    def test_bon_imprime_sur_les_produits_vendus(self):
+        conseil = self._conseil_avec_rupture()
+        self._connecter(self.caissiere)
+        reponse = self.client.get(reverse('conseil_vente:imprimer_conseil', args=[conseil.id]))
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.context['articles'], [self.alt1, self.lotion])
+        self.assertEqual(reponse.context['total'], 6500)
+        self.assertContains(reponse, 'Crème bis')
+        self.assertContains(reponse, 'Lotion')
+        self.assertNotContains(reponse, 'Savon')
+        self.assertNotContains(reponse, '>A1<')  # référence du produit remplacé
+        self.assertNotContains(reponse, 'emplac')  # aucune mention du remplacement
+
+
+class AlternativeRecommandationCleanTests(TestCase):
+    def setUp(self):
+        pb = Problematique.objects.create(libelle='Taches')
+        cs = ClasseSociale.objects.create(code='CS-A', libelle='Économique')
+        self.article = Article.objects.create(ref_nirgescom='A1', designation='Sérum', prix_detail=8000)
+        self.autre_reco = Article.objects.create(ref_nirgescom='A2', designation='Gommage', prix_detail=3000)
+        self.reco = Recommandation.objects.create(problematique=pb, classe_sociale=cs, article=self.article)
+        Recommandation.objects.create(problematique=pb, classe_sociale=cs, article=self.autre_reco)
+        self.alt1 = Article.objects.create(ref_nirgescom='B1', designation='Sérum bis', prix_detail=7000)
+        self.alt2 = Article.objects.create(ref_nirgescom='B2', designation='Sérum ter', prix_detail=9000)
+
+    def _alternative(self, article):
+        return AlternativeRecommandation(recommandation=self.reco, article=article)
+
+    def test_alternative_valide(self):
+        self._alternative(self.alt1).full_clean()
+
+    def test_produit_ne_peut_pas_etre_sa_propre_alternative(self):
+        with self.assertRaises(ValidationError):
+            self._alternative(self.article).full_clean()
+
+    def test_article_inactif_refuse(self):
+        self.alt1.actif = False
+        self.alt1.save()
+        with self.assertRaises(ValidationError):
+            self._alternative(self.alt1).full_clean()
+
+    def test_article_deja_recommande_dans_la_combinaison_refuse(self):
+        with self.assertRaises(ValidationError):
+            self._alternative(self.autre_reco).full_clean()
+
+    def test_maximum_parametre(self):
+        parametres = ParametreApplication.get()
+        parametres.nb_max_alternatives = 1
+        parametres.save()
+        self._alternative(self.alt1).save()
+        with self.assertRaises(ValidationError):
+            self._alternative(self.alt2).full_clean()
+        # Modifier l'alternative existante reste possible
+        AlternativeRecommandation.objects.get().full_clean()
+
+    def test_alternative_devenue_produit_recommande_plus_proposee(self):
+        self._alternative(self.alt1).save()
+        self._alternative(self.alt2).save()
+        Recommandation.objects.create(
+            problematique=self.reco.problematique, classe_sociale=self.reco.classe_sociale, article=self.alt1,
+        )
+        self.assertEqual(self.reco.get_alternatives(), [self.alt2])

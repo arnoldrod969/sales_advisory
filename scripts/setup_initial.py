@@ -26,22 +26,26 @@ from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
 
 from conseil_vente.models import (
+    AlternativeRecommandation,
     Article,
     ClasseSociale,
     ConseilArticle,
     ConseilEffectue,
     Famille,
     ImportCatalogue,
+    ParametreApplication,
     PointDeVente,
     Problematique,
     Recommandation,
+    RuptureDeclaree,
     SousFamille,
 )
 
 
 def get_perms(modeles, actions=('view', 'add', 'change', 'delete')):
     """Retourne les permissions pour une liste de modeles et d'actions."""
-    cts = [ContentType.objects.get_for_model(modele) for modele in modeles]
+    # for_concrete_model=False : un modèle proxy (RuptureDeclaree) a ses propres permissions
+    cts = [ContentType.objects.get_for_model(modele, for_concrete_model=False) for modele in modeles]
     return Permission.objects.filter(
         content_type__in=cts,
         codename__regex='^({})_'.format('|'.join(actions)),
@@ -49,10 +53,18 @@ def get_perms(modeles, actions=('view', 'add', 'change', 'delete')):
 
 
 g_catalogue, _ = Group.objects.get_or_create(name='Responsable catalogue')
-g_catalogue.permissions.set(get_perms(
-    [Famille, SousFamille, Article, ImportCatalogue],
-    actions=('view', 'add', 'change', 'delete'),
-))
+g_catalogue.permissions.set(
+    get_perms(
+        [Famille, SousFamille, Article, ImportCatalogue, AlternativeRecommandation],
+        actions=('view', 'add', 'change', 'delete'),
+    ) | get_perms(
+        [ParametreApplication],
+        actions=('view', 'change'),
+    ) | get_perms(
+        [Problematique, ClasseSociale, Recommandation, RuptureDeclaree],
+        actions=('view',),
+    )
+)
 print(f"  OK Groupe '{g_catalogue.name}' - {g_catalogue.permissions.count()} permissions")
 
 g_commercial, _ = Group.objects.get_or_create(name='Responsable commercial')
@@ -61,14 +73,19 @@ g_commercial.permissions.set(
         [Problematique, ClasseSociale, Recommandation, PointDeVente, ConseilEffectue, ConseilArticle],
         actions=('view', 'add', 'change', 'delete'),
     ) | get_perms(
-        [Famille, SousFamille, Article],
+        [Famille, SousFamille, Article, AlternativeRecommandation, ParametreApplication, RuptureDeclaree],
         actions=('view',),
     )
 )
 print(f"  OK Groupe '{g_commercial.name}' - {g_commercial.permissions.count()} permissions")
 
+# Retrait d'un produit indisponible ouvert à toutes les dermo-conseillères.
+# La substitution (substituer_produit_indisponible) s'attribue nominativement depuis l'admin.
 g_vendeur, _ = Group.objects.get_or_create(name='Vendeur')
-print(f"  OK Groupe '{g_vendeur.name}' - interface vendeur uniquement")
+g_vendeur.permissions.add(Permission.objects.get(
+    content_type__app_label='conseil_vente', codename='retirer_produit_indisponible',
+))
+print(f"  OK Groupe '{g_vendeur.name}' - interface vendeur + retrait d'un produit indisponible")
 
 g_caissiere, _ = Group.objects.get_or_create(name='Caissière')
 print(f"  OK Groupe '{g_caissiere.name}' - interface caisse uniquement (impression des bons)")
