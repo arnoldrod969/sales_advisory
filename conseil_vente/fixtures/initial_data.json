@@ -3,6 +3,7 @@
     "model": "conseil_vente.classesociale",
     "pk": 1,
     "fields": {
+      "code": "CS1",
       "libelle": "Économique",
       "description": "Produits accessibles, rapport qualité-prix optimal",
       "ordre": 1
@@ -12,6 +13,7 @@
     "model": "conseil_vente.classesociale",
     "pk": 2,
     "fields": {
+      "code": "CS2",
       "libelle": "Milieu de gamme",
       "description": "Produits de qualité à prix intermédiaire",
       "ordre": 2
@@ -21,6 +23,7 @@
     "model": "conseil_vente.classesociale",
     "pk": 3,
     "fields": {
+      "code": "CS3",
       "libelle": "Premium",
       "description": "Produits haut de gamme, marques reconnues",
       "ordre": 3
@@ -30,6 +33,7 @@
     "model": "conseil_vente.classesociale",
     "pk": 4,
     "fields": {
+      "code": "CS4",
       "libelle": "Luxe",
       "description": "Produits d'exception, gamme prestige",
       "ordre": 4

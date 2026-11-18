@@ -120,6 +120,10 @@ class Problematique(models.Model):
 
 
 class ClasseSociale(models.Model):
+    code        = models.CharField(
+        max_length=20, unique=True,
+        help_text='Code court imprimé sur le bon de commande à la place du libellé'
+    )
     libelle     = models.CharField(max_length=100)
     description = models.TextField(blank=True)
     ordre       = models.PositiveSmallIntegerField(
@@ -302,7 +306,20 @@ class AffectationPDV(models.Model):
             )
 
 
+GROUPE_CAISSIERE = 'Caissière'
+
+
 class ConseilEffectue(models.Model):
+
+    STATUT_EN_ATTENTE = 'en_attente'
+    STATUT_IMPRIME    = 'imprime'
+    STATUT_ENCAISSE   = 'encaisse'
+    STATUT_CHOICES = [
+        (STATUT_EN_ATTENTE, 'En attente'),
+        (STATUT_IMPRIME,    'Imprimé'),
+        (STATUT_ENCAISSE,   'Encaissé'),
+    ]
+
     point_de_vente  = models.ForeignKey(
         PointDeVente, on_delete=models.CASCADE, related_name='conseils'
     )
@@ -324,6 +341,17 @@ class ConseilEffectue(models.Model):
         default=True,
         help_text='False = créé hors ligne, en attente de synchronisation'
     )
+    # Suivi du bon de commande en caisse
+    statut          = models.CharField(
+        max_length=20, choices=STATUT_CHOICES,
+        default=STATUT_EN_ATTENTE, db_index=True
+    )
+    date_impression = models.DateTimeField(null=True, blank=True)
+    date_encaissement = models.DateTimeField(null=True, blank=True)
+    traite_par      = models.CharField(
+        max_length=100, blank=True,
+        help_text='Compte caisse ayant imprimé / encaissé le bon'
+    )
 
     class Meta:
         verbose_name        = 'Conseil effectué'
@@ -332,6 +360,10 @@ class ConseilEffectue(models.Model):
 
     def __str__(self):
         return f'{self.point_de_vente} — {self.date_conseil:%d/%m/%Y %H:%M}'
+
+    @property
+    def numero_bc(self):
+        return f'BC-{self.id:05d}'
 
 
 class ConseilArticle(models.Model):

@@ -90,6 +90,7 @@
       <form method="post" class="card-form">
         {% csrf_token %}
         <input type="hidden" name="point_de_vente_id" value="{{ pdv.id }}">
+        {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
         <button type="submit" class="card-btn{% if pdv.id == pdv_actuel_id %} current{% endif %}">
           {% if pdv.id == pdv_actuel_id %}
           <div class="tag">PDV actuellement sélectionné</div>

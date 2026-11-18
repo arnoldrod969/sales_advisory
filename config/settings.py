@@ -137,6 +137,8 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 LOGIN_URL = '/login/'
+# La page d'accueil redirige ensuite chaque profil (vendeur → conseil, caissière → caisse)
+LOGIN_REDIRECT_URL = '/'
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'

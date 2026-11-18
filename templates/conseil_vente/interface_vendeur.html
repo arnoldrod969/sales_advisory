@@ -678,14 +678,14 @@
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-title" id="confirm-title">Confirmer la validation</div>
     <div class="modal-text" id="confirm-text">
-      Vous êtes sur le point d'enregistrer ce conseil et de générer un bon de commande imprimable.
+      Vous êtes sur le point d'enregistrer ce conseil et d'envoyer le bon de commande en caisse.
     </div>
     <div class="modal-alert">
-      Vérifiez les produits recommandés avant de confirmer. Cette action lance ensuite l'impression.
+      Vérifiez les produits recommandés avant de confirmer. Le bon sera imprimé par la caisse.
     </div>
     <div class="modal-actions">
       <button type="button" class="btn-ghost" onclick="fermerConfirmationValidation()">Annuler</button>
-      <button type="button" class="btn-success" id="confirm-submit-btn" onclick="confirmerEtValiderConseil()">Confirmer et imprimer</button>
+      <button type="button" class="btn-success" id="confirm-submit-btn" onclick="confirmerEtValiderConseil()">Confirmer et envoyer en caisse</button>
     </div>
   </div>
 </div>
@@ -1015,7 +1015,7 @@ async function confirmerEtValiderConseil() {
     await validerConseil();
   } finally {
     submitBtn.disabled = false;
-    submitBtn.textContent = 'Confirmer et imprimer';
+    submitBtn.textContent = 'Confirmer et envoyer en caisse';
   }
 }
 
@@ -1032,7 +1032,7 @@ async function validerConseil() {
   };
 
   let succes = false;
-  let printUrl = null;
+  let numeroBc = null;
 
   if (navigator.onLine) {
     try {
@@ -1047,7 +1047,7 @@ async function validerConseil() {
       });
       const data = await resp.json();
       succes = data.succes === true;
-      printUrl = data.print_url || null;
+      numeroBc = data.numero_bc || null;
     } catch (e) {
       succes = false;
     }
@@ -1064,14 +1064,12 @@ async function validerConseil() {
   const total = state.articles.reduce((s, p) => s + p.prix, 0);
   document.getElementById('succes-detail').textContent =
     `${state.articles.length} produit(s) · ${total.toLocaleString('fr-FR')} FCFA` +
-    (succes ? ' · Bon prêt à imprimer' : ' · Sera synchronisé à la reconnexion');
+    (succes
+      ? ` · Bon ${numeroBc || ''} envoyé en caisse`
+      : ' · Sera envoyé en caisse à la reconnexion');
 
   document.querySelector('.app-wrap').style.display = 'none';
   document.getElementById('ecran-succes').style.display = 'block';
-
-  if (succes && printUrl) {
-    window.open(printUrl, '_blank', 'noopener');
-  }
 }
 
 function nouveauConseil() {

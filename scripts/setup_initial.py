@@ -70,6 +70,9 @@ print(f"  OK Groupe '{g_commercial.name}' - {g_commercial.permissions.count()} p
 g_vendeur, _ = Group.objects.get_or_create(name='Vendeur')
 print(f"  OK Groupe '{g_vendeur.name}' - interface vendeur uniquement")
 
+g_caissiere, _ = Group.objects.get_or_create(name='Caissière')
+print(f"  OK Groupe '{g_caissiere.name}' - interface caisse uniquement (impression des bons)")
+
 print("\nCreation des comptes vendeurs generiques...")
 
 for pdv in PointDeVente.objects.filter(actif=True):

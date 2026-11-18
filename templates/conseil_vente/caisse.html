@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1a1a2e">
+  <title>JD Original — Caisse</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --or:       #C9A84C;
+      --or-light: #F5EDD6;
+      --noir:     #0F0E17;
+      --encre:    #1A1A2E;
+      --gris:     #6B6B7B;
+      --gris-l:   #F2F0EB;
+      --blanc:    #FAFAF8;
+      --rouge:    #C0392B;
+      --vert:     #1E6B3C;
+      --r:        12px;
+      --shadow:   0 4px 24px rgba(15,14,23,.10);
+      --serif:    'Cormorant Garamond', Georgia, serif;
+      --sans:     'DM Sans', sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { min-height: 100%; font-family: var(--sans); background: var(--blanc); color: var(--noir); }
+
+    /* ── Header ─────────────────────────────────────────────── */
+    .header {
+      background: var(--encre);
+      padding: 14px 24px;
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    }
+    .header-logo {
+      width: 38px; height: 38px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--or) 0%, #e8c56a 100%);
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--serif); font-size: 15px; font-weight: 500;
+      color: var(--encre); flex-shrink: 0;
+    }
+    .header-title {
+      font-family: var(--serif); font-size: 20px; font-weight: 400;
+      color: var(--blanc); letter-spacing: .03em;
+    }
+    .header-sub {
+      font-size: 11px; color: rgba(255,255,255,.45);
+      font-weight: 300; letter-spacing: .06em; text-transform: uppercase;
+    }
+    .header-pdv {
+      margin-left: auto;
+      font-size: 12px; color: rgba(255,255,255,.55);
+      text-align: right;
+    }
+    .header-pdv strong { color: var(--or); display: block; font-size: 13px; }
+    .header-pdv a { color: var(--or); text-decoration: none; font-size: 11px; }
+    .btn-logout {
+      background: transparent; color: rgba(255,255,255,.7);
+      border: 1px solid rgba(255,255,255,.25); border-radius: 8px;
+      padding: 7px 12px; font-family: var(--sans); font-size: 12px; cursor: pointer;
+    }
+    .btn-logout:hover { color: var(--or); border-color: var(--or); }
+
+    /* ── Barre d'état ───────────────────────────────────────── */
+    .statusbar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 24px; background: var(--gris-l);
+      font-size: 12px; color: var(--gris);
+      border-bottom: 1px solid rgba(0,0,0,.07);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vert); }
+    .statusbar.erreur { background: #fdecea; color: var(--rouge); }
+    .statusbar.erreur .dot { background: var(--rouge); }
+
+    /* ── Contenu ────────────────────────────────────────────── */
+    main {
+      max-width: 1200px; margin: 0 auto; padding: 24px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 24px;
+    }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } }
+
+    .col-title {
+      font-family: var(--serif); font-size: 24px; font-weight: 400;
+      color: var(--encre); margin-bottom: 14px;
+      display: flex; align-items: baseline; gap: 10px;
+    }
+    .col-count {
+      font-family: var(--sans); font-size: 12px; font-weight: 500;
+      background: var(--encre); color: var(--or);
+      border-radius: 999px; padding: 2px 10px;
+    }
+    .col-hint { font-size: 12px; color: var(--gris); margin: -8px 0 14px; }
+
+    .bon {
+      background: #fff; border-radius: var(--r); box-shadow: var(--shadow);
+      padding: 16px 18px; margin-bottom: 12px;
+      border-left: 4px solid var(--or);
+      display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center;
+    }
+    .bon.imprime { border-left-color: var(--vert); }
+    .bon.nouveau { animation: flash 1.6s ease-out 1; }
+    @keyframes flash { 0% { background: var(--or-light); } 100% { background: #fff; } }
+
+    .bon-num { font-weight: 500; font-size: 16px; color: var(--encre); }
+    .bon-heure { font-size: 12px; color: var(--gris); margin-left: 8px; font-weight: 400; }
+    .bon-meta { font-size: 13px; color: var(--gris); grid-column: 1; }
+    .bon-meta b { color: var(--encre); font-weight: 500; }
+    .bon-total {
+      font-size: 18px; font-weight: 500; color: var(--encre);
+      text-align: right; white-space: nowrap;
+    }
+    .bon-actions { grid-column: 2; display: flex; gap: 8px; justify-content: flex-end; }
+
+    .btn {
+      border: none; border-radius: 10px; padding: 10px 16px;
+      font-family: var(--sans); font-size: 14px; font-weight: 500; cursor: pointer;
+    }
+    .btn:disabled { opacity: .5; cursor: wait; }
+    .btn-print { background: var(--encre); color: var(--or); }
+    .btn-ghost { background: var(--gris-l); color: var(--encre); }
+    .btn-ok { background: var(--vert); color: #fff; }
+
+    .vide {
+      text-align: center; color: var(--gris); font-size: 14px;
+      padding: 40px 16px; border: 1.5px dashed rgba(0,0,0,.12); border-radius: var(--r);
+    }
+
+    #toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--encre); color: #fff; padding: 10px 18px; border-radius: 10px;
+      font-size: 13px; box-shadow: var(--shadow); display: none; z-index: 10;
+    }
+    #toast.erreur { background: var(--rouge); }
+
+    /* Cadre d'impression invisible : le bon s'y charge puis s'imprime */
+    #cadre-impression { position: absolute; width: 0; height: 0; border: 0; visibility: hidden; }
+  </style>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-logo">JD</div>
+  <div>
+    <div class="header-title">JD Original</div>
+    <div class="header-sub">Caisse — bons de commande</div>
+  </div>
+  <div class="header-pdv">
+    <strong>{{ point_de_vente.nom }}</strong>
+    {{ point_de_vente.ville }}
+    {% if request.user.is_staff or request.user.is_superuser %}
+    <div style="margin-top: 6px;">
+      <a href="{% url 'conseil_vente:choisir_pdv' %}?next={% url 'conseil_vente:caisse' %}">Changer de PDV</a>
+    </div>
+    {% endif %}
+  </div>
+  <form method="post" action="{% url 'logout' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn-logout">Se déconnecter</button>
+  </form>
+</header>
+
+<div class="statusbar" id="statusbar">
+  <span class="dot"></span>
+  <span id="status-text">Chargement…</span>
+</div>
+
+<main>
+  <section>
+    <div class="col-title">À imprimer <span class="col-count" id="count-attente">0</span></div>
+    <div class="col-hint">Bons validés par les vendeurs, du plus ancien au plus récent.</div>
+    <div id="liste-attente"></div>
+  </section>
+  <section>
+    <div class="col-title">Imprimés aujourd'hui <span class="col-count" id="count-imprimes">0</span></div>
+    <div class="col-hint">Marquez le bon comme encaissé une fois le paiement reçu.</div>
+    <div id="liste-imprimes"></div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<iframe id="cadre-impression" title="Impression du bon"></iframe>
+
+<script>
+  const URLS = {
+    bons:   "{% url 'conseil_vente:api_caisse_bons' %}",
+    statut: "{% url 'conseil_vente:api_caisse_statut' 0 %}",
+  };
+  const CSRF = "{{ csrf_token }}";
+  const INTERVALLE_MS = 8000;
+
+  let idsConnus = null;   // null = premier chargement, pas d'effet « nouveau »
+
+  function formatFcfa(n) {
+    return `${Number(n).toLocaleString('fr-FR')} FCFA`;
+  }
+
+  function el(tag, className, text) {
+    const e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function toast(message, erreur = false) {
+    const t = document.getElementById('toast');
+    t.textContent = message;
+    t.classList.toggle('erreur', erreur);
+    t.style.display = 'block';
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => { t.style.display = 'none'; }, 3500);
+  }
+
+  function setStatut(texte, erreur = false) {
+    document.getElementById('status-text').textContent = texte;
+    document.getElementById('statusbar').classList.toggle('erreur', erreur);
+  }
+
+  function carteBon(bon, nouveau) {
+    const carte = el('div', `bon ${bon.statut === 'imprime' ? 'imprime' : ''} ${nouveau ? 'nouveau' : ''}`);
+
+    const titre = el('div', 'bon-num', bon.numero);
+    titre.appendChild(el('span', 'bon-heure', bon.heure));
+    carte.appendChild(titre);
+    carte.appendChild(el('div', 'bon-total', formatFcfa(bon.total)));
+
+    const meta = el('div', 'bon-meta');
+    meta.appendChild(el('b', '', bon.vendeur || '—'));
+    meta.appendChild(document.createTextNode(
+      ` · ${bon.nb_articles} article(s)` +
+      (bon.classe_code ? ` · ${bon.classe_code}` : '') +
+      (bon.problematique ? ` · ${bon.problematique}` : '')
+    ));
+    carte.appendChild(meta);
+
+    const actions = el('div', 'bon-actions');
+    if (bon.statut === 'en_attente') {
+      const b = el('button', 'btn btn-print', 'Imprimer');
+      b.onclick = () => changerStatut(bon, 'imprime', b);
+      actions.appendChild(b);
+    } else {
+      const r = el('button', 'btn btn-ghost', 'Réimprimer');
+      r.onclick = () => changerStatut(bon, 'imprime', r);
+      const e = el('button', 'btn btn-ok', 'Encaissé');
+      e.onclick = () => changerStatut(bon, 'encaisse', e);
+      actions.append(r, e);
+    }
+    carte.appendChild(actions);
+    return carte;
+  }
+
+  function afficherListe(conteneurId, compteurId, bons, messageVide) {
+    const conteneur = document.getElementById(conteneurId);
+    conteneur.replaceChildren();
+    document.getElementById(compteurId).textContent = bons.length;
+    if (!bons.length) {
+      conteneur.appendChild(el('div', 'vide', messageVide));
+      return;
+    }
+    bons.forEach(bon => {
+      const nouveau = idsConnus !== null && !idsConnus.has(bon.id);
+      conteneur.appendChild(carteBon(bon, nouveau));
+    });
+  }
+
+  async function charger() {
+    try {
+      const resp = await fetch(URLS.bons, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (resp.redirected || resp.status === 403) {
+        setStatut('Session expirée — rechargez la page pour vous reconnecter.', true);
+        return;
+      }
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.erreur || 'Erreur serveur');
+
+      afficherListe('liste-attente', 'count-attente', data.en_attente, 'Aucun bon en attente.');
+      afficherListe('liste-imprimes', 'count-imprimes', data.imprimes, 'Aucun bon imprimé non encaissé aujourd’hui.');
+
+      idsConnus = new Set([...data.en_attente, ...data.imprimes].map(b => b.id));
+      document.title = data.en_attente.length
+        ? `(${data.en_attente.length}) JD Original — Caisse`
+        : 'JD Original — Caisse';
+      setStatut(`Mis à jour à ${new Date().toLocaleTimeString('fr-FR')} · actualisation automatique`);
+    } catch (e) {
+      setStatut('Connexion au serveur impossible — nouvelle tentative en cours…', true);
+    }
+  }
+
+  async function changerStatut(bon, statut, bouton) {
+    bouton.disabled = true;
+    try {
+      const resp = await fetch(URLS.statut.replace('/0/', `/${bon.id}/`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': CSRF,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ statut }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.erreur || 'Erreur serveur');
+
+      if (statut === 'imprime') {
+        // Le bon s'imprime tout seul une fois chargé dans le cadre
+        document.getElementById('cadre-impression').src = `${data.print_url}?t=${Date.now()}`;
+        toast(`${bon.numero} envoyé à l'imprimante`);
+      } else {
+        toast(`${bon.numero} encaissé`);
+      }
+    } catch (e) {
+      toast(`${bon.numero} : ${e.message}`, true);
+    } finally {
+      await charger();
+    }
+  }
+
+  charger();
+  setInterval(charger, INTERVALLE_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) charger(); });
+</script>
+
+</body>
+</html>

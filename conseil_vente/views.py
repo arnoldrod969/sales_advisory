@@ -1,16 +1,20 @@
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponseForbidden
 from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.db.models import Count
+from django.db.models import Count, Sum
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 import json
 import os
 
 from .models import (
     Problematique, ClasseSociale, Recommandation,
-    PointDeVente, ConseilEffectue, ConseilArticle, Article, AffectationPDV
+    PointDeVente, ConseilEffectue, ConseilArticle, Article, AffectationPDV,
+    GROUPE_CAISSIERE,
 )
 
 
@@ -50,9 +54,31 @@ def _utilisateur_peut_choisir_pdv(user):
     return user.is_staff or user.is_superuser
 
 
+def _est_caissiere(user):
+    return user.groups.filter(name=GROUPE_CAISSIERE).exists()
+
+
+def _peut_utiliser_caisse(user):
+    """La caisse est réservée aux caissières (et aux administrateurs)."""
+    return _utilisateur_peut_choisir_pdv(user) or _est_caissiere(user)
+
+
+def _pdv_session(request):
+    try:
+        pdv_id = request.session.get('point_de_vente_id')
+    except Exception:
+        pdv_id = None
+    if not pdv_id:
+        return None
+    return PointDeVente.objects.filter(id=pdv_id, actif=True).first()
+
+
 @login_required
 def interface_vendeur(request):
     """Page principale de l'interface vendeur."""
+    if _est_caissiere(request.user) and not _utilisateur_peut_choisir_pdv(request.user):
+        return redirect('conseil_vente:caisse')
+
     try:
         pdv_id = request.session.get('point_de_vente_id')
     except Exception:
@@ -103,6 +129,9 @@ def choisir_pdv(request):
             request.session['point_de_vente_id'] = pdv.id
         except Exception:
             pass
+        suivant = request.POST.get('next')
+        if suivant and url_has_allowed_host_and_scheme(suivant, allowed_hosts={request.get_host()}):
+            return redirect(suivant)
         return redirect('conseil_vente:interface')
 
     try:
@@ -113,6 +142,7 @@ def choisir_pdv(request):
     context = {
         'points_de_vente': PointDeVente.objects.filter(actif=True).order_by('nom'),
         'pdv_actuel_id': pdv_actuel_id,
+        'next': request.GET.get('next', ''),
     }
     return render(request, 'conseil_vente/choisir_pdv.html', context)
 
@@ -232,11 +262,12 @@ def api_enregistrer_conseil(request):
         for a in articles
     ])
 
+    # Le bon n'est pas imprimé ici : il part en caisse avec le statut « en attente ».
     return JsonResponse({
         'succes':     True,
         'conseil_id': conseil.id,
+        'numero_bc':  conseil.numero_bc,
         'nb_articles': articles.count(),
-        'print_url': reverse('conseil_vente:imprimer_conseil', args=[conseil.id]),
     })
 
 
@@ -287,15 +318,140 @@ def api_sync_hors_ligne(request):
 
 
 @login_required
+def caisse(request):
+    """Interface caissière : bons de commande à imprimer pour le PDV actif."""
+    if not _peut_utiliser_caisse(request.user):
+        return redirect('conseil_vente:interface')
+
+    point_de_vente = _pdv_session(request)
+    if point_de_vente is None:
+        if _utilisateur_peut_choisir_pdv(request.user):
+            return redirect(f"{reverse('conseil_vente:choisir_pdv')}?next={reverse('conseil_vente:caisse')}")
+        return redirect('conseil_vente:non_affecte')
+
+    return render(request, 'conseil_vente/caisse.html', {'point_de_vente': point_de_vente})
+
+
+def _bon_en_json(conseil):
+    return {
+        'id':           conseil.id,
+        'numero':       conseil.numero_bc,
+        'date':         timezone.localtime(conseil.date_conseil).strftime('%d/%m/%Y %H:%M'),
+        'heure':        timezone.localtime(conseil.date_conseil).strftime('%H:%M'),
+        'vendeur':      conseil.compte_generique,
+        'problematique': str(conseil.problematique) if conseil.problematique else '',
+        'classe_code':  conseil.classe_sociale.code if conseil.classe_sociale else '',
+        'nb_articles':  conseil.nb_articles,
+        'total':        int(conseil.total or 0),
+        'statut':       conseil.statut,
+        'traite_par':   conseil.traite_par,
+        'print_url':    reverse('conseil_vente:imprimer_conseil', args=[conseil.id]),
+    }
+
+
+@login_required
 @require_GET
-def imprimer_conseil(request, conseil_id):
-    """Affiche un bon de commande imprimable pour un conseil validé."""
-    conseil = get_object_or_404(
-        ConseilEffectue.objects.select_related(
-            'point_de_vente', 'problematique', 'classe_sociale'
-        ).prefetch_related('articles__article__sous_famille__famille'),
-        pk=conseil_id,
+def api_caisse_bons(request):
+    """Liste des bons du PDV actif : en attente, puis imprimés du jour non encaissés."""
+    if not _peut_utiliser_caisse(request.user):
+        return JsonResponse({'erreur': 'Accès réservé à la caisse'}, status=403)
+
+    point_de_vente = _pdv_session(request)
+    if point_de_vente is None:
+        return JsonResponse({'erreur': 'Aucun point de vente actif'}, status=400)
+
+    bons = (
+        ConseilEffectue.objects
+        .filter(point_de_vente=point_de_vente)
+        .select_related('problematique', 'classe_sociale')
+        .annotate(nb_articles=Count('articles'), total=Sum('articles__article__prix_detail'))
     )
+    en_attente = bons.filter(statut=ConseilEffectue.STATUT_EN_ATTENTE).order_by('date_conseil')
+    # Intervalle plutôt que __date : sous MySQL, __date dépend des tables de fuseaux horaires
+    debut_journee = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    imprimes = (
+        bons.filter(
+            statut=ConseilEffectue.STATUT_IMPRIME,
+            date_impression__gte=debut_journee,
+        )
+        .order_by('-date_impression')[:50]
+    )
+
+    return JsonResponse({
+        'en_attente': [_bon_en_json(c) for c in en_attente],
+        'imprimes':   [_bon_en_json(c) for c in imprimes],
+    })
+
+
+@login_required
+@require_POST
+def api_caisse_statut(request, conseil_id):
+    """
+    Fait avancer un bon : en_attente → imprime → encaisse.
+    Corps attendu : {"statut": "imprime"} ou {"statut": "encaisse"}.
+    Réimprimer un bon déjà imprimé est autorisé (statut inchangé).
+    """
+    if not _peut_utiliser_caisse(request.user):
+        return JsonResponse({'erreur': 'Accès réservé à la caisse'}, status=403)
+
+    point_de_vente = _pdv_session(request)
+    if point_de_vente is None:
+        return JsonResponse({'erreur': 'Aucun point de vente actif'}, status=400)
+
+    try:
+        statut = json.loads(request.body).get('statut')
+    except (json.JSONDecodeError, AttributeError):
+        return JsonResponse({'erreur': 'JSON invalide'}, status=400)
+
+    transitions = {
+        ConseilEffectue.STATUT_IMPRIME: {
+            'depuis': [ConseilEffectue.STATUT_EN_ATTENTE, ConseilEffectue.STATUT_IMPRIME],
+            'champ_date': 'date_impression',
+        },
+        ConseilEffectue.STATUT_ENCAISSE: {
+            'depuis': [ConseilEffectue.STATUT_IMPRIME],
+            'champ_date': 'date_encaissement',
+        },
+    }
+    if statut not in transitions:
+        return JsonResponse({'erreur': 'Statut invalide'}, status=400)
+
+    conseil = get_object_or_404(ConseilEffectue, pk=conseil_id, point_de_vente=point_de_vente)
+    regle = transitions[statut]
+    if conseil.statut not in regle['depuis']:
+        return JsonResponse(
+            {'erreur': f'Bon déjà {conseil.get_statut_display().lower()}', 'statut': conseil.statut},
+            status=409,
+        )
+
+    # Une réimpression ne réécrit pas la date de première impression
+    if not (statut == conseil.statut == ConseilEffectue.STATUT_IMPRIME):
+        conseil.statut = statut
+        setattr(conseil, regle['champ_date'], timezone.now())
+        conseil.traite_par = request.user.username
+        conseil.save(update_fields=['statut', regle['champ_date'], 'traite_par'])
+
+    return JsonResponse({
+        'succes':    True,
+        'statut':    conseil.statut,
+        'print_url': reverse('conseil_vente:imprimer_conseil', args=[conseil.id]),
+    })
+
+
+@login_required
+@require_GET
+@xframe_options_sameorigin
+def imprimer_conseil(request, conseil_id):
+    """Affiche un bon de commande imprimable — réservé à la caisse du PDV concerné."""
+    if not _peut_utiliser_caisse(request.user):
+        return HttpResponseForbidden("L'impression des bons de commande est réservée à la caisse.")
+
+    conseils = ConseilEffectue.objects.select_related(
+        'point_de_vente', 'problematique', 'classe_sociale'
+    ).prefetch_related('articles__article__sous_famille__famille')
+    if not _utilisateur_peut_choisir_pdv(request.user):
+        conseils = conseils.filter(point_de_vente=_pdv_session(request))
+    conseil = get_object_or_404(conseils, pk=conseil_id)
 
     articles = [
         item.article

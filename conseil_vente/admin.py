@@ -138,8 +138,10 @@ class ArticleAdmin(admin.ModelAdmin):
     search_fields  = ('ref_nirgescom', 'designation')
     ordering       = ('designation',)
     actions        = ('supprimer_articles_selectionnes',)
+    # ref_nirgescom n'est pas listé ici : il doit rester saisissable à la création
+    # et n'est verrouillé qu'ensuite (voir get_readonly_fields).
     readonly_fields = (
-        'ref_nirgescom', 'date_import', 'apercu_image_detail',
+        'date_import', 'apercu_image_detail',
         'prix_achat_affiche', 'prix_revient_affiche'
     )
 
@@ -412,8 +414,9 @@ class ProblematiqueAdmin(admin.ModelAdmin):
 
 @admin.register(ClasseSociale)
 class ClasseSocialeAdmin(admin.ModelAdmin):
-    list_display = ('libelle', 'ordre', 'description')
-    ordering     = ('ordre',)
+    list_display  = ('code', 'libelle', 'ordre', 'description')
+    search_fields = ('code', 'libelle')
+    ordering      = ('ordre',)
 
 
 class RecommandationInline(admin.TabularInline):
@@ -704,12 +707,13 @@ class ConseilArticleInline(admin.TabularInline):
 class ConseilEffectueAdmin(admin.ModelAdmin):
     list_display    = (
         'date_conseil', 'point_de_vente', 'problematique',
-        'classe_sociale', 'nb_articles_conseilles', 'statut_synchro'
+        'classe_sociale', 'nb_articles_conseilles', 'statut_bon', 'statut_synchro'
     )
-    list_filter     = ('point_de_vente', 'problematique', 'classe_sociale', 'synchronise')
-    search_fields   = ('point_de_vente__nom', 'compte_generique')
+    list_filter     = ('statut', 'point_de_vente', 'problematique', 'classe_sociale', 'synchronise')
+    search_fields   = ('point_de_vente__nom', 'compte_generique', 'traite_par')
     readonly_fields = ('date_conseil', 'point_de_vente', 'problematique',
-                       'classe_sociale', 'compte_generique', 'synchronise')
+                       'classe_sociale', 'compte_generique', 'synchronise',
+                       'statut', 'date_impression', 'date_encaissement', 'traite_par')
     inlines         = [ConseilArticleInline]
 
     def has_add_permission(self, request):
@@ -718,6 +722,15 @@ class ConseilEffectueAdmin(admin.ModelAdmin):
     def nb_articles_conseilles(self, obj):
         return obj.articles.count()
     nb_articles_conseilles.short_description = 'Produits présentés'
+
+    def statut_bon(self, obj):
+        couleurs = {
+            ConseilEffectue.STATUT_EN_ATTENTE: 'orange',
+            ConseilEffectue.STATUT_IMPRIME: 'bleu',
+            ConseilEffectue.STATUT_ENCAISSE: 'vert',
+        }
+        return badge(obj.get_statut_display(), couleurs.get(obj.statut, 'gris'))
+    statut_bon.short_description = 'Bon de commande'
 
     def statut_synchro(self, obj):
         if obj.synchronise:

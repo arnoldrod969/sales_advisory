@@ -260,7 +260,7 @@
         <div class="card-label">Contexte du conseil</div>
         <div class="card-value">
           <strong>Problématique :</strong> {{ conseil.problematique|default:"—" }}<br>
-          <strong>Classe sociale :</strong> {{ conseil.classe_sociale|default:"—" }}<br>
+          <strong>Classe sociale :</strong> {{ conseil.classe_sociale.code|default:"—" }}<br>
           <strong>Vendeur :</strong> {{ conseil.compte_generique|default:request.user.username }}
         </div>
       </div>
