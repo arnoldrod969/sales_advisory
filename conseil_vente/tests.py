@@ -197,16 +197,24 @@ class ProduitsIndisponiblesTests(TestCase):
         AlternativeRecommandation.objects.create(recommandation=self.reco_creme, article=self.alt2, ordre=1)
         AlternativeRecommandation.objects.create(recommandation=self.reco_creme, article=self.alt_inactive, ordre=2)
 
+        # Les deux droits s'attribuent utilisatrice par utilisatrice : aucun groupe ne les a d'office
         groupe_vendeur = Group.objects.get(name='Vendeur')  # créé par la migration 0005
+        droit_retrait = Permission.objects.get(codename='retirer_produit_indisponible')
+        droit_substitution = Permission.objects.get(codename='substituer_produit_indisponible')
+
         self.vendeuse = User.objects.create_user('vendeuse', password='pass')
         self.vendeuse.groups.add(groupe_vendeur)
+        self.vendeuse.user_permissions.add(droit_retrait)
         AffectationPDV.affecter(self.vendeuse, self.pdv)
 
         self.conseillere = User.objects.create_user('conseillere', password='pass')
         self.conseillere.groups.add(groupe_vendeur)
-        self.conseillere.user_permissions.add(
-            Permission.objects.get(codename='substituer_produit_indisponible'))
+        self.conseillere.user_permissions.add(droit_retrait, droit_substitution)
         AffectationPDV.affecter(self.conseillere, self.pdv)
+
+        self.vendeuse_simple = User.objects.create_user('vendeuse_simple', password='pass')
+        self.vendeuse_simple.groups.add(groupe_vendeur)
+        AffectationPDV.affecter(self.vendeuse_simple, self.pdv)
 
         self.sans_droit = User.objects.create_user('sans_droit', password='pass')
         AffectationPDV.affecter(self.sans_droit, self.pdv)
@@ -247,13 +255,24 @@ class ProduitsIndisponiblesTests(TestCase):
 
     # ── Droits ──
 
-    def test_groupe_vendeur_a_le_droit_de_retrait(self):
+    def test_droits_attribues_par_utilisatrice_et_non_au_groupe(self):
         groupe = Group.objects.get(name='Vendeur')
-        self.assertTrue(groupe.permissions.filter(
-            content_type__app_label='conseil_vente', codename='retirer_produit_indisponible').exists())
-        self.assertFalse(groupe.permissions.filter(codename='substituer_produit_indisponible').exists())
+        self.assertFalse(groupe.permissions.filter(codename__in=[
+            'retirer_produit_indisponible', 'substituer_produit_indisponible',
+        ]).exists())
+        # Être dans le groupe Vendeur ne suffit pas
+        self.assertFalse(self.vendeuse_simple.has_perm(PERM_RETIRER_PRODUIT))
+        self.assertFalse(self.vendeuse_simple.has_perm(PERM_SUBSTITUER_PRODUIT))
+        # Les droits suivent l'attribution nominative
         self.assertTrue(self.vendeuse.has_perm(PERM_RETIRER_PRODUIT))
         self.assertFalse(self.vendeuse.has_perm(PERM_SUBSTITUER_PRODUIT))
+
+    def test_retrait_refuse_sans_droit_nominatif(self):
+        self._connecter(self.vendeuse_simple)
+        reponse = self.client.get(reverse('conseil_vente:interface'))
+        self.assertFalse(reponse.context['peut_retirer'])
+        self._assert_refus(
+            self._poster(self._corps([self._retire(self.creme), self._conseille(self.savon)])), 403)
 
     def test_interface_expose_les_droits(self):
         self._connecter(self.conseillere)

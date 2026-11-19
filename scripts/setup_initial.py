@@ -79,13 +79,10 @@ g_commercial.permissions.set(
 )
 print(f"  OK Groupe '{g_commercial.name}' - {g_commercial.permissions.count()} permissions")
 
-# Retrait d'un produit indisponible ouvert à toutes les dermo-conseillères.
-# La substitution (substituer_produit_indisponible) s'attribue nominativement depuis l'admin.
+# Retrait et substitution d'un produit indisponible : droits attribués utilisatrice par
+# utilisatrice depuis l'admin (retirer_produit_indisponible, substituer_produit_indisponible).
 g_vendeur, _ = Group.objects.get_or_create(name='Vendeur')
-g_vendeur.permissions.add(Permission.objects.get(
-    content_type__app_label='conseil_vente', codename='retirer_produit_indisponible',
-))
-print(f"  OK Groupe '{g_vendeur.name}' - interface vendeur + retrait d'un produit indisponible")
+print(f"  OK Groupe '{g_vendeur.name}' - interface vendeur uniquement")
 
 g_caissiere, _ = Group.objects.get_or_create(name='Caissière')
 print(f"  OK Groupe '{g_caissiere.name}' - interface caisse uniquement (impression des bons)")
