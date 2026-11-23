@@ -332,24 +332,51 @@ class ProduitsIndisponiblesTests(TestCase):
         reponse = self._poster(self._corps([self._remplace(self.creme, self.alt1)]))
         self._assert_refus(reponse, 403)
 
-    def test_substitution_par_article_non_valide_refusee(self):
+    def test_substitution_par_un_produit_hors_suggestions_acceptee(self):
+        # Les alternatives saisies ne sont que des suggestions : tout article actif du catalogue convient
         self._connecter(self.conseillere)
         reponse = self._poster(self._corps([self._remplace(self.creme, self.hors_reco)]))
-        self._assert_refus(reponse, 400)
+        self.assertEqual(reponse.status_code, 200, reponse.content)
+        ligne = ConseilArticle.objects.get(conseil_id=reponse.json()['conseil_id'], article=self.creme)
+        self.assertEqual(ligne.article_substitut, self.hors_reco)
 
-    def test_substitution_par_alternative_inactive_refusee(self):
+    def test_substitution_par_article_inactif_refusee(self):
         self._connecter(self.conseillere)
         reponse = self._poster(self._corps([self._remplace(self.creme, self.alt_inactive)]))
         self._assert_refus(reponse, 400)
 
-    def test_substitution_au_dela_du_maximum_refusee(self):
+    def test_substitution_par_article_inconnu_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([
+            {'article_id': self.creme.id, 'statut': 'remplace', 'substitut_id': 999999},
+        ]))
+        self._assert_refus(reponse, 400)
+
+    def test_substitution_par_lui_meme_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.creme)]))
+        self._assert_refus(reponse, 400)
+
+    def test_substitution_par_un_produit_deja_prevu_refusee(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.savon), self._conseille(self.savon)]))
+        self._assert_refus(reponse, 400)
+        self.assertIn('figure déjà dans le conseil', reponse.json()['erreur'])
+
+    def test_meme_substitut_pour_deux_produits_refuse(self):
+        self._connecter(self.conseillere)
+        reponse = self._poster(self._corps([
+            self._remplace(self.creme, self.hors_reco), self._remplace(self.savon, self.hors_reco),
+        ]))
+        self._assert_refus(reponse, 400)
+
+    def test_maximum_ne_limite_que_les_suggestions(self):
         parametres = ParametreApplication.get()
         parametres.nb_max_alternatives = 1
         parametres.save()
         self._connecter(self.conseillere)
-
-        self._assert_refus(self._poster(self._corps([self._remplace(self.creme, self.alt2)])), 400)
-        self.assertEqual(self._poster(self._corps([self._remplace(self.creme, self.alt1)])).status_code, 200)
+        reponse = self._poster(self._corps([self._remplace(self.creme, self.alt2)]))
+        self.assertEqual(reponse.status_code, 200, reponse.content)
 
     def test_substitution_hors_recommandation_refusee(self):
         self._connecter(self.conseillere)
@@ -406,6 +433,46 @@ class ProduitsIndisponiblesTests(TestCase):
         self.assertIn('Conseil n°2', resultat['erreurs'][0])
         self.assertEqual(ConseilEffectue.objects.count(), 2)
         self.assertFalse(ConseilArticle.objects.filter(statut=ConseilArticle.STATUT_REMPLACE).exists())
+
+    def test_sync_accepte_un_remplacant_desactive_entre_temps(self):
+        # Vente faite hors ligne avec un produit désactivé depuis : la rejouer plutôt que la perdre
+        self._connecter(self.conseillere)
+        reponse = self._poster({'conseils': [
+            self._corps([self._remplace(self.creme, self.alt_inactive)], point_de_vente_id=self.pdv.id),
+        ]}, url='conseil_vente:api_sync')
+        self.assertEqual(reponse.json()['syncs_ok'], 1, reponse.content)
+        self.assertTrue(ConseilArticle.objects.filter(article_substitut=self.alt_inactive).exists())
+
+    # ── API catalogue (recherche libre du produit de remplacement) ──
+
+    def test_api_catalogue_reservee_au_droit_de_substitution(self):
+        self._connecter(self.vendeuse)
+        self.assertEqual(self.client.get(reverse('conseil_vente:api_catalogue')).status_code, 403)
+
+    def test_api_catalogue_articles_actifs_sans_prix_confidentiels(self):
+        Article.objects.filter(pk=self.hors_reco.pk).update(prix_achat=1234, prix_revient=1500)
+        self._connecter(self.conseillere)
+        reponse = self.client.get(reverse('conseil_vente:api_catalogue'))
+        self.assertEqual(reponse.status_code, 200)
+        articles = {article['id']: article for article in reponse.json()['articles']}
+        self.assertIn(self.hors_reco.id, articles)
+        self.assertNotIn(self.alt_inactive.id, articles)
+        self.assertEqual(set(articles[self.hors_reco.id]), {'id', 'ref', 'nom', 'prix', 'sous_famille', 'image_url'})
+        self.assertNotContains(reponse, 'prix_achat')
+        self.assertNotContains(reponse, '1234')
+
+    def test_api_catalogue_ne_renvoie_rien_si_la_copie_locale_est_a_jour(self):
+        self._connecter(self.conseillere)
+        url = reverse('conseil_vente:api_catalogue')
+        version = self.client.get(url).json()['version']
+        self.assertEqual(self.client.get(url, {'version': version}).json(), {'a_jour': True, 'version': version})
+
+        # Un article désactivé change la version : la tablette retélécharge le catalogue
+        self.hors_reco.actif = False
+        self.hors_reco.save()
+        reponse = self.client.get(url, {'version': version}).json()
+        self.assertNotEqual(reponse['version'], version)
+        self.assertNotIn(self.hors_reco.id, [article['id'] for article in reponse['articles']])
 
     # ── API recommandations ──
 

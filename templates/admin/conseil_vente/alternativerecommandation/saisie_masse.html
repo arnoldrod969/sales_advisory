@@ -357,7 +357,7 @@
       {% else %}
         Aucun maximum fixé dans les paramètres.
       {% endif %}
-      La première alternative de la liste est proposée en premier en boutique.
+      Ces alternatives sont des suggestions, facultatives : elles s'affichent en premier en boutique, dans l'ordre de la liste, et la vendeuse peut aussi choisir n'importe quel produit actif du catalogue.
       {% if not peut_supprimer %}
         <br>Vous pouvez ajouter et réordonner des alternatives, mais pas retirer celles déjà enregistrées.
       {% endif %}
@@ -415,7 +415,7 @@
                 </li>
               {% endfor %}
             </ol>
-            <p class="jd-alt-vide" data-role="vide">Aucune alternative : si ce produit manque, la vendeuse ne pourra que le retirer.</p>
+            <p class="jd-alt-vide" data-role="vide">Aucune suggestion : si ce produit manque, la vendeuse cherchera un remplaçant dans le catalogue.</p>
 
             <div class="jd-ajout">
               <label class="visually-hidden" for="recherche-{{ ligne.recommandation.id }}">Ajouter une alternative</label>

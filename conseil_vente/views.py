@@ -5,7 +5,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Max, Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -203,6 +203,39 @@ def _article_en_json(a):
     }
 
 
+def _version_catalogue():
+    """Signature du catalogue actif : change dès qu'un article est ajouté, modifié ou désactivé."""
+    infos = Article.objects.aggregate(
+        nb_actifs=Count('id', filter=Q(actif=True)), dernier_id=Max('id'), derniere_maj=Max('date_import'),
+    )
+    derniere_maj = infos['derniere_maj'].timestamp() if infos['derniere_maj'] else 0
+    return f"{infos['nb_actifs']}-{infos['dernier_id'] or 0}-{derniere_maj:.0f}"
+
+
+@login_required
+@require_GET
+def api_catalogue(request):
+    """
+    API JSON — catalogue actif dans lequel la dermo-conseillère choisit un produit de remplacement.
+    La page le garde sur l'appareil pour que la recherche fonctionne aussi hors ligne.
+    Si `version` correspond au catalogue actuel, renvoie seulement {"a_jour": true}.
+    """
+    if not request.user.has_perm(PERM_SUBSTITUER_PRODUIT):
+        return JsonResponse({'erreur': "Vous n'avez pas le droit de remplacer un produit."}, status=403)
+
+    version = _version_catalogue()
+    if request.GET.get('version') == version:
+        return JsonResponse({'a_jour': True, 'version': version})
+
+    articles = (
+        Article.objects
+        .filter(actif=True)
+        .select_related('sous_famille__famille')
+        .order_by('designation')
+    )
+    return JsonResponse({'version': version, 'articles': [_article_en_json(a) for a in articles]})
+
+
 @login_required
 @require_GET
 def api_recommandation_counts(request):
@@ -288,10 +321,12 @@ def _lire_produits(data):
     return lignes, True
 
 
-def _creer_conseil(request, data, synchronise):
+def _creer_conseil(request, data, synchronise, depuis_file_hors_ligne=False):
     """
     Valide puis enregistre un conseil (commun à api/conseil/ et api/sync/).
     Retourne (conseil, nb_articles_vendus) ; lève ErreurConseil si le conseil est refusé.
+    `depuis_file_hors_ligne` : conseil validé hors ligne puis rejoué, accepté même si son
+    produit de remplacement a été désactivé entre-temps (sinon la vente serait perdue).
     """
     if not isinstance(data, dict):
         raise ErreurConseil('Données de conseil invalides.')
@@ -318,7 +353,7 @@ def _creer_conseil(request, data, synchronise):
     if ConseilArticle.STATUT_RETIRE in statuts and not request.user.has_perm(PERM_RETIRER_PRODUIT):
         raise ErreurConseil("Vous n'avez pas le droit de retirer un produit du conseil.", status=403)
     if ConseilArticle.STATUT_REMPLACE in statuts and not request.user.has_perm(PERM_SUBSTITUER_PRODUIT):
-        raise ErreurConseil("Vous n'avez pas le droit de remplacer un produit par une alternative.", status=403)
+        raise ErreurConseil("Vous n'avez pas le droit de remplacer un produit indisponible.", status=403)
 
     # Un produit retiré ou remplacé doit faire partie de la recommandation affichée
     ids_modifies = [
@@ -332,10 +367,21 @@ def _creer_conseil(request, data, synchronise):
         )
     }
 
+    # Produits de remplacement : choisis librement dans le catalogue, mais chacun une seule fois
+    # et jamais un produit déjà prévu dans ce conseil
+    ids_prevus = {article_id for article_id, _, _ in lignes}
+    ids_substituts = [substitut_id for _, _, substitut_id in lignes if substitut_id is not None]
+    substituts = {
+        article.id: article
+        for article in Article.objects.filter(id__in=ids_substituts).only('id', 'designation', 'actif')
+    }
+    if len(ids_substituts) != len(set(ids_substituts)):
+        raise ErreurConseil('Un même produit ne peut pas remplacer deux produits du conseil.')
+
     a_creer = []
     articles_actifs = set(
         Article.objects
-        .filter(id__in=[article_id for article_id, _, _ in lignes], actif=True)
+        .filter(id__in=ids_prevus, actif=True)
         .values_list('id', flat=True)
     )
     for article_id, statut, substitut_id in lignes:
@@ -350,10 +396,18 @@ def _creer_conseil(request, data, synchronise):
             raise ErreurConseil(f'Le produit {article_id} ne fait pas partie de cette recommandation.')
 
         if statut == ConseilArticle.STATUT_REMPLACE:
-            alternatives_validees = {alternative.id for alternative in reco.get_alternatives()}
-            if substitut_id not in alternatives_validees:
+            substitut = substituts.get(substitut_id)
+            if substitut is None or not (substitut.actif or depuis_file_hors_ligne):
                 raise ErreurConseil(
-                    f"L'alternative choisie pour « {reco.article.designation} » n'est pas validée pour ce produit."
+                    f"Le produit choisi pour remplacer « {reco.article.designation} » "
+                    "n'existe pas ou n'est plus actif."
+                )
+            if substitut_id == article_id:
+                raise ErreurConseil(f"« {reco.article.designation} » ne peut pas se remplacer lui-même.")
+            if substitut_id in ids_prevus:
+                raise ErreurConseil(
+                    f"« {substitut.designation} » figure déjà dans le conseil : "
+                    f"il ne peut pas remplacer « {reco.article.designation} »."
                 )
         a_creer.append(ConseilArticle(article_id=article_id, statut=statut, article_substitut_id=substitut_id))
 
@@ -437,7 +491,7 @@ def api_sync_hors_ligne(request):
 
     for numero, item in enumerate(conseils_data, start=1):
         try:
-            _creer_conseil(request, item, synchronise=True)
+            _creer_conseil(request, item, synchronise=True, depuis_file_hors_ligne=True)
             syncs_ok += 1
         except ErreurConseil as erreur:
             syncs_ko += 1

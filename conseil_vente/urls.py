@@ -10,7 +10,8 @@ urlpatterns = [
     path('conseils/<int:conseil_id>/imprimer/', views.imprimer_conseil, name='imprimer_conseil'),
     path('api/recommandations/',    views.api_recommandations,      name='api_recommandations'),
     path('api/recommandations/counts/', views.api_recommandation_counts, name='api_recommandation_counts'),
-    path('api/conseil/',            views.api_enregistrer_conseil,  name='api_conseil'),
+    path('api/catalogue/',          views.api_catalogue,            name='api_catalogue'),
+    path('api/conseil/',           views.api_enregistrer_conseil,  name='api_conseil'),
     path('api/sync/',               views.api_sync_hors_ligne,      name='api_sync'),
 
     # Caisse

@@ -202,10 +202,11 @@ class Recommandation(models.Model):
 
 class AlternativeRecommandation(models.Model):
     """
-    Article proposé à la place d'un produit recommandé quand celui-ci est indisponible.
+    Article suggéré à la place d'un produit recommandé quand celui-ci est indisponible.
     Valable pour une combinaison problématique × classe sociale précise, pas pour
-    l'article dans tout le catalogue. Saisie au back-office : la dermo-conseillère
-    ne fait que choisir parmi ces alternatives validées.
+    l'article dans tout le catalogue. Saisie facultative au back-office : ces suggestions
+    s'affichent en premier, mais la dermo-conseillère peut aussi choisir n'importe quel
+    article actif du catalogue.
     """
     recommandation = models.ForeignKey(
         Recommandation, on_delete=models.CASCADE, related_name='alternatives'
@@ -510,7 +511,7 @@ class ConseilEffectue(models.Model):
         ordering            = ['-date_conseil']
         permissions         = [
             ('retirer_produit_indisponible', 'Peut retirer un produit indisponible'),
-            ('substituer_produit_indisponible', 'Peut substituer un produit indisponible par une alternative validée'),
+            ('substituer_produit_indisponible', 'Peut remplacer un produit indisponible par un produit du catalogue'),
         ]
 
     def __str__(self):

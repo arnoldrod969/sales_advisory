@@ -425,6 +425,17 @@
     .alt-ecart { font-size: 11px; color: var(--gris); margin-top: 2px; }
     .alt-prix { font-family: var(--serif); font-size: 16px; color: var(--encre); white-space: nowrap; }
     .indispo-note { font-size: 12px; color: var(--gris); line-height: 1.6; margin-bottom: 18px; }
+    /* Recherche libre dans le catalogue */
+    .indispo-recherche { margin-bottom: 18px; }
+    .indispo-recherche label.modal-section-titre { display: block; }
+    .indispo-recherche-input {
+      width: 100%; min-height: 44px; padding: 10px 12px;
+      border: 1.5px solid rgba(0,0,0,.12); border-radius: var(--r);
+      font-family: var(--sans); font-size: 16px; background: #fff; color: var(--noir);
+    }
+    .indispo-recherche-input:focus-visible { outline: 2px solid var(--or); outline-offset: 2px; }
+    .indispo-recherche-info { font-size: 12px; color: var(--gris); line-height: 1.6; margin: 8px 0; }
+    .indispo-recherche .alt-liste { margin-bottom: 0; }
     .btn-retirer {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 10px 18px; background: #fff; color: var(--rouge);
@@ -847,6 +858,13 @@
     <div class="modal-title" id="indispo-title">Produit indisponible</div>
     <div class="indispo-produit" id="indispo-produit"></div>
     <div id="indispo-alternatives"></div>
+    <div class="indispo-recherche" id="indispo-recherche" hidden>
+      <label class="modal-section-titre" for="indispo-recherche-input">Remplacer par un produit du catalogue</label>
+      <input type="search" id="indispo-recherche-input" class="indispo-recherche-input"
+             placeholder="Désignation ou référence…" autocomplete="off" enterkeyhint="search">
+      <div class="indispo-recherche-info" id="indispo-recherche-info" aria-live="polite"></div>
+      <div class="alt-liste" id="indispo-resultats"></div>
+    </div>
     <div class="indispo-note" id="indispo-note"></div>
     <div class="modal-actions">
       <button type="button" class="btn-ghost" onclick="fermerIndispo()">Annuler</button>
@@ -872,6 +890,7 @@
   const URLS = {
     recommandations: "{% url 'conseil_vente:api_recommandations' %}",
     recommandationCounts: "{% url 'conseil_vente:api_recommandation_counts' %}",
+    catalogue:       "{% url 'conseil_vente:api_catalogue' %}",
     conseil:         "{% url 'conseil_vente:api_conseil' %}",
     sync:            "{% url 'conseil_vente:api_sync' %}",
   };
@@ -923,8 +942,21 @@ function getDecision(articleId) {
   return state.indispo[articleId] || null;
 }
 
+// Ne peuvent pas remplacer `article` : les produits prévus du conseil (lui compris) et les
+// produits déjà choisis pour remplacer un autre produit
+function produitsExclusDuRemplacement(article) {
+  const exclus = new Set(state.articles.map(a => String(a.id)));
+  Object.entries(state.indispo).forEach(([id, d]) => {
+    if (d.statut === 'remplace' && String(id) !== String(article.id)) exclus.add(String(d.substitut.id));
+  });
+  return exclus;
+}
+
+// Suggestions saisies au back-office (facultatives), proposées avant la recherche libre
 function alternativesProposables(article) {
-  return DROITS.substituer ? (article.alternatives || []) : [];
+  if (!DROITS.substituer) return [];
+  const exclus = produitsExclusDuRemplacement(article);
+  return (article.alternatives || []).filter(alt => !exclus.has(String(alt.id)));
 }
 
 // Produits réellement vendus : produit prévu, ou son substitut ; les retirés sont exclus
@@ -970,9 +1002,10 @@ function nettoyerDecisions() {
     if (!d) return;
     if (d.statut === 'retire' && DROITS.retirer) {
       valides[a.id] = d;
-    } else if (d.statut === 'remplace') {
-      const alt = alternativesProposables(a).find(x => String(x.id) === String(d.substitut.id));
-      if (alt) valides[a.id] = { statut: 'remplace', substitut: alt };
+    } else if (d.statut === 'remplace' && DROITS.substituer) {
+      // Le remplaçant ne doit pas être devenu un produit prévu de la recommandation
+      const estPrevu = state.articles.some(x => String(x.id) === String(d.substitut.id));
+      if (!estPrevu) valides[a.id] = d;
     }
   });
   state.indispo = valides;
@@ -1002,32 +1035,15 @@ function ouvrirIndispo(article) {
 
   const zoneAlt = document.getElementById('indispo-alternatives');
   const alternatives = alternativesProposables(article);
-  if (DROITS.substituer && alternatives.length) {
-    zoneAlt.innerHTML = `
-      <div class="modal-section-titre">Remplacer par une alternative validée</div>
-      <div class="alt-liste">
-        ${alternatives.map(alt => {
-          const ecart = Number(alt.prix || 0) - Number(article.prix || 0);
-          const ecartTxt = ecart === 0
-            ? 'Même prix que le produit prévu'
-            : `${ecart > 0 ? '+' : '−'}${formaterPrix(Math.abs(ecart))} par rapport au produit prévu`;
-          return `
-            <button type="button" class="alt-option" data-alt-id="${echapperHtml(alt.id)}">
-              <span class="alt-img">${imageProduitHtml(alt, false)}</span>
-              <span class="alt-info">
-                <span class="produit-ref">${echapperHtml(alt.ref)}</span>
-                <span class="alt-nom">${echapperHtml(alt.nom)}</span>
-                <span class="alt-ecart">${ecartTxt}</span>
-              </span>
-              <span class="alt-prix">${formaterPrix(alt.prix)}</span>
-            </button>`;
-        }).join('')}
-      </div>`;
-  } else if (DROITS.substituer) {
-    zoneAlt.innerHTML = '<div class="indispo-note">Aucune alternative validée n\'est prévue pour ce produit.</div>';
-  } else {
-    zoneAlt.innerHTML = '';
-  }
+  zoneAlt.innerHTML = alternatives.length
+    ? `<div class="modal-section-titre">Produits suggérés</div>
+       <div class="alt-liste">${alternatives.map(alt => altOptionHtml(alt, article)).join('')}</div>`
+    : '';
+
+  // Recherche libre dans tout le catalogue actif
+  document.getElementById('indispo-recherche').hidden = !DROITS.substituer;
+  document.getElementById('indispo-recherche-input').value = '';
+  if (DROITS.substituer) afficherResultatsRecherche();
 
   document.getElementById('indispo-note').textContent = DROITS.retirer
     ? 'Un produit retiré ne figurera pas sur le bon de caisse.'
@@ -1038,8 +1054,109 @@ function ouvrirIndispo(article) {
   const modal = document.getElementById('indispo-modal');
   modal.classList.add('visible');
   modal.setAttribute('aria-hidden', 'false');
-  const premier = modal.querySelector('.alt-option') || document.getElementById('indispo-retirer-btn');
+  const premier = modal.querySelector('.alt-option')
+    || (DROITS.substituer ? document.getElementById('indispo-recherche-input') : null)
+    || document.getElementById('indispo-retirer-btn');
   (premier && premier.style.display !== 'none' ? premier : modal.querySelector('.btn-ghost')).focus();
+}
+
+function altOptionHtml(alt, article) {
+  const ecart = Number(alt.prix || 0) - Number(article.prix || 0);
+  const ecartTxt = ecart === 0
+    ? 'Même prix que le produit prévu'
+    : `${ecart > 0 ? '+' : '−'}${formaterPrix(Math.abs(ecart))} par rapport au produit prévu`;
+  return `
+    <button type="button" class="alt-option" data-alt-id="${echapperHtml(alt.id)}">
+      <span class="alt-img">${imageProduitHtml(alt, false)}</span>
+      <span class="alt-info">
+        <span class="produit-ref">${echapperHtml(alt.ref)}</span>
+        <span class="alt-nom">${echapperHtml(alt.nom)}</span>
+        <span class="alt-ecart">${ecartTxt}</span>
+      </span>
+      <span class="alt-prix">${formaterPrix(alt.prix)}</span>
+    </button>`;
+}
+
+/* ── Catalogue pour le remplacement libre (gardé sur l'appareil pour le hors ligne) ── */
+const CATALOGUE_KEY = 'jd_catalogue';
+const NB_MAX_RESULTATS = 30;
+let catalogue = { version: null, articles: [], index: [] };
+
+function normaliserRecherche(texte) {
+  return String(texte ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+
+function installerCatalogue(version, articles) {
+  catalogue = {
+    version,
+    articles,
+    index: articles.map(a => normaliserRecherche(`${a.ref} ${a.nom} ${a.sous_famille}`)),
+  };
+  if (indispoArticleId !== null && DROITS.substituer) afficherResultatsRecherche();
+}
+
+function lireCatalogueLocal() {
+  try {
+    const data = JSON.parse(localStorage.getItem(CATALOGUE_KEY) || 'null');
+    if (data && Array.isArray(data.articles)) installerCatalogue(data.version, data.articles);
+  } catch (e) {}
+}
+
+// Ne télécharge le catalogue que s'il a changé depuis la copie gardée sur l'appareil
+async function chargerCatalogue() {
+  if (!DROITS.substituer || !navigator.onLine) return;
+  try {
+    const url = `${URLS.catalogue}?version=${encodeURIComponent(catalogue.version || '')}`;
+    const resp = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.a_jour || !Array.isArray(data.articles)) return;
+    installerCatalogue(data.version, data.articles);
+    try {
+      localStorage.setItem(CATALOGUE_KEY, JSON.stringify({ version: data.version, articles: data.articles }));
+    } catch (e) {}  // stockage plein : le catalogue reste utilisable jusqu'au rechargement de la page
+  } catch (e) {
+    // Hors ligne ou session expirée : on garde la copie locale
+  }
+}
+
+function rechercherCatalogue(article, texte) {
+  const mots = normaliserRecherche(texte).split(/\s+/).filter(Boolean);
+  const exclus = produitsExclusDuRemplacement(article);
+  const resultats = [];
+  let total = 0;
+  catalogue.articles.forEach((a, i) => {
+    if (exclus.has(String(a.id)) || !mots.every(mot => catalogue.index[i].includes(mot))) return;
+    total += 1;
+    if (resultats.length < NB_MAX_RESULTATS) resultats.push(a);
+  });
+  return { resultats, total };
+}
+
+function afficherResultatsRecherche() {
+  const article = trouverArticle(indispoArticleId);
+  if (!article) return;
+  const texte = document.getElementById('indispo-recherche-input').value;
+  const info = document.getElementById('indispo-recherche-info');
+  const zone = document.getElementById('indispo-resultats');
+  zone.innerHTML = '';
+
+  if (!catalogue.articles.length) {
+    info.textContent = navigator.onLine
+      ? 'Chargement du catalogue… réessayez dans un instant.'
+      : 'Catalogue pas encore disponible sur cet appareil : il sera téléchargé à la prochaine connexion.';
+    return;
+  }
+  if (normaliserRecherche(texte).trim().length < 2) {
+    info.textContent = `Tapez au moins 2 caractères pour chercher parmi ${catalogue.articles.length.toLocaleString('fr-FR')} produits.`;
+    return;
+  }
+
+  const { resultats, total } = rechercherCatalogue(article, texte);
+  if (!total) info.textContent = 'Aucun produit trouvé.';
+  else if (total > resultats.length) info.textContent = `${total} produits trouvés : précisez la recherche (${resultats.length} premiers affichés).`;
+  else info.textContent = `${total} produit(s) trouvé(s).`;
+  zone.innerHTML = resultats.map(a => altOptionHtml(a, article)).join('');
 }
 
 function fermerIndispo() {
@@ -1058,7 +1175,9 @@ function fermerIndispo() {
 function choisirAlternative(altId) {
   const article = trouverArticle(indispoArticleId);
   if (!article || !DROITS.substituer) return;
-  const alt = alternativesProposables(article).find(x => String(x.id) === String(altId));
+  const exclus = produitsExclusDuRemplacement(article);
+  const alt = alternativesProposables(article).find(x => String(x.id) === String(altId))
+    || catalogue.articles.find(x => String(x.id) === String(altId) && !exclus.has(String(x.id)));
   if (!alt) return;
   state.indispo[article.id] = { statut: 'remplace', substitut: alt };
   fermerIndispo();
@@ -1079,9 +1198,7 @@ function annulerDecision(article) {
 }
 
 function boutonIndispoHtml(a) {
-  // Sans droit de retrait, le bouton n'a de sens que s'il existe une alternative à proposer
-  const peutAgir = DROITS.retirer || alternativesProposables(a).length > 0;
-  if (!PEUT_SIGNALER || !peutAgir || getDecision(a.id)) return '';
+  if (!PEUT_SIGNALER || getDecision(a.id)) return '';
   return `<button type="button" class="btn-indispo" data-action="indispo" data-id="${echapperHtml(a.id)}"
             aria-label="Produit indisponible : ${echapperHtml(a.nom)}">⊘ Indisponible</button>`;
 }
@@ -1589,13 +1706,13 @@ document.getElementById('produits-panel').addEventListener('click', (event) => {
   if (btn.dataset.action === 'indispo') ouvrirIndispo(article);
   else if (btn.dataset.action === 'annuler') annulerDecision(article);
 });
-document.getElementById('indispo-alternatives').addEventListener('click', (event) => {
+// Suggestions et résultats de recherche
+document.getElementById('indispo-modal').addEventListener('click', (event) => {
+  if (event.target.id === 'indispo-modal') return fermerIndispo();
   const option = event.target.closest('button[data-alt-id]');
   if (option) choisirAlternative(option.dataset.altId);
 });
-document.getElementById('indispo-modal').addEventListener('click', (event) => {
-  if (event.target.id === 'indispo-modal') fermerIndispo();
-});
+document.getElementById('indispo-recherche-input').addEventListener('input', afficherResultatsRecherche);
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (document.getElementById('indispo-modal').classList.contains('visible')) fermerIndispo();
@@ -1699,12 +1816,18 @@ function majAffichageOffline() {
   document.body.classList.toggle('offline', !navigator.onLine);
 }
 
-window.addEventListener('online',  () => { majAffichageOffline(); syncQueue(); });
+window.addEventListener('online',  () => { majAffichageOffline(); syncQueue(); chargerCatalogue(); });
 window.addEventListener('offline', () => { majAffichageOffline(); });
 majAffichageOffline();
 
 // Tentative de sync au chargement si en ligne et queue non vide
 if (navigator.onLine) syncQueue();
+
+// Catalogue de remplacement : copie locale d'abord, puis mise à jour si elle a changé
+if (DROITS.substituer) {
+  lireCatalogueLocal();
+  chargerCatalogue();
+}
 </script>
 
 <!-- Service Worker -->

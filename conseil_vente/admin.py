@@ -468,8 +468,8 @@ class AlternativeRecommandationInline(admin.TabularInline):
     readonly_fields     = ('prix_alternative',)
     autocomplete_fields = ('article',)
     ordering            = ('ordre', 'id')
-    verbose_name        = 'Alternative (produit proposé si celui-ci est indisponible)'
-    verbose_name_plural = 'Alternatives (produits proposés si celui-ci est indisponible)'
+    verbose_name        = 'Alternative suggérée (proposée en premier si ce produit est indisponible)'
+    verbose_name_plural = 'Alternatives suggérées (proposées en premier si ce produit est indisponible)'
 
     def get_max_num(self, request, obj=None, **kwargs):
         # None = illimité (valeur par défaut de Django)
