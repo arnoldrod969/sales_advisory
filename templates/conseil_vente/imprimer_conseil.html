@@ -80,7 +80,7 @@
 
     <table class="infos">
       <tr><th>PDV</th><td>{{ conseil.point_de_vente.nom }}</td></tr>
-      <!-- <tr><th>Vendeur</th><td>{{ conseil.compte_generique|default:request.user.username }}</td></tr> -->
+      {# <tr><th>Vendeur</th><td>{{ conseil.compte_generique|default:request.user.username }}</td></tr>  #}
       <tr><th>Classe</th><td>{{ conseil.classe_sociale.code|default:"—" }}</td></tr>
       <tr><th>Problématique</th><td>{{ conseil.problematique|default:"—" }}</td></tr>
     </table>
