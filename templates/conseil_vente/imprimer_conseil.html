@@ -26,7 +26,9 @@
     .ticket {
       width: 60mm;
       margin: 0 auto;
-      padding: 4mm 0 6mm;
+      /* Pas de marge haute : l'imprimante laisse déjà ~27 mm de blanc entre la coupe
+         et la tête d'impression (contrainte mécanique, voir ajusterHauteurPage). */
+      padding: 0 0 6mm;
       background: #fff;
     }
     .centre { text-align: center; }
@@ -110,7 +112,10 @@
   </div>
 
   <script>
-    // Page aussi longue que le ticket : sur un rouleau, pas de papier blanc déroulé après le total
+    // Page aussi longue que le ticket : sur un rouleau, pas de papier blanc déroulé après le total.
+    // Le blanc en tête de ticket ne vient pas de la page : la TM-U220 coupe ~27 mm au-dessus de
+    // sa tête d'impression et une imprimante à aiguilles ne sait pas reculer le papier, donc le
+    // ticket suivant commence toujours par ce blanc.
     function ajusterHauteurPage() {
       const hauteurMm = Math.ceil(document.getElementById('ticket').getBoundingClientRect().height * 25.4 / 96) + 4;
       const style = document.createElement('style');
