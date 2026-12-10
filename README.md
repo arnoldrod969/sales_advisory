@@ -12,7 +12,11 @@ L'outil guide le vendeur en 3 étapes :
 2. **Profil client** (classe sociale / gamme de prix souhaitée)
 3. **Recommandations produits** issues du catalogue, avec photos et prix en FCFA
 
-Chaque conseil est tracé en base par point de vente. L'outil fonctionne également en **mode hors ligne** (PWA) si la connexion au serveur est perdue.
+Le vendeur valide ensuite le conseil : il est tracé en base par point de vente et le **bon de commande part à la caisse**, où la caissière l'imprime puis l'encaisse. Le vendeur n'imprime rien.
+
+Si un produit recommandé est en rupture, le vendeur habilité peut le **retirer** du conseil ou le **remplacer** par n'importe quel article actif du catalogue (des suggestions préparées dans l'administration s'affichent en premier).
+
+L'outil fonctionne également en **mode hors ligne** si la connexion au serveur est perdue.
 
 ---
 
@@ -20,44 +24,57 @@ Chaque conseil est tracé en base par point de vente. L'outil fonctionne égalem
 
 | Composant | Technologie |
 |---|---|
-| Backend | Django 4.x (Python 3.10+) |
+| Backend | Django 6.0 (Python 3.13 dans l'image Docker) |
 | Base de données | MySQL 8.0 |
-| Interface vendeur | HTML / CSS / JS (PWA, Bootstrap-free) |
+| Interface vendeur et caisse | HTML / CSS / JS sans framework (mode hors ligne via `localStorage`) |
 | Back-office | Django Admin (customisé) |
-| Serveur de production | Gunicorn (Ubuntu) / Waitress (Windows) |
+| Serveur de production | Docker Compose : Gunicorn + Nginx |
 | Import catalogue | Export XLS Nirgescom + CSV sous-familles |
+| Impression des bons | Imprimante de caisse Epson TM-U220 (rouleau 76 mm) |
 
 ---
 
 ## Structure du projet
 
 ```
-jd_conseil_vente/
+sales_advisory/
 ├── config/
-│   ├── settings.py          # Configuration Django (DB, images, etc.)
+│   ├── settings.py          # Configuration Django (lue depuis les variables d'environnement)
 │   └── urls.py              # Routes principales
 ├── conseil_vente/
 │   ├── models.py            # Modèles de données
-│   ├── admin.py             # Back-office Django Admin
-│   ├── views.py             # Vues interface vendeur + API JSON
+│   ├── admin.py             # Back-office Django Admin (vues personnalisées)
+│   ├── views.py             # Interface vendeur, caisse, bon de commande + API JSON
 │   ├── urls.py              # Routes de l'application
-│   ├── middleware.py        # Association compte ↔ point de vente
+│   ├── middleware.py        # Point de vente actif de la session
+│   ├── management/commands/
+│   │   └── import_catalogue.py  # Import catalogue (appelé aussi par l'admin)
+│   ├── migrations/
+│   ├── tests.py / tests_admin.py
 │   └── fixtures/
 │       └── initial_data.json  # Données initiales (classes, problématiques, PDV)
 ├── scripts/
-│   ├── import_nirgescom.py  # Import catalogue depuis XLS Nirgescom
-│   └── setup_initial.py     # Setup groupes, permissions, comptes vendeurs
+│   ├── import_nirgescom.py  # Logique d'import du catalogue Nirgescom
+│   ├── setup_initial.py     # Groupes, permissions, comptes vendeurs génériques
+│   ├── contenu_guide.py     # Texte du guide d'exploitation
+│   └── generer_guide_docx.py  # Génère le guide Word
 ├── templates/
-│   ├── admin/conseil_vente/
-│   │   └── import_catalogue.html
+│   ├── admin/conseil_vente/ # Écrans d'administration personnalisés
 │   └── conseil_vente/
 │       ├── interface_vendeur.html
+│       ├── caisse.html
+│       ├── imprimer_conseil.html  # Bon de commande (ticket de caisse)
+│       ├── choisir_pdv.html / non_affecte.html
 │       └── login.html
 ├── static/conseil_vente/
-│   ├── sw.js                # Service Worker (mode hors ligne)
-│   └── manifest.json        # PWA manifest
+│   ├── sw.js                # Service Worker
+│   └── manifest.json        # Manifeste PWA
+├── deploy/                  # entrypoint.sh, configuration Nginx
+├── docs/                    # Guide d'exploitation et captures d'écran
 ├── media/
 │   └── nirgescom/           # Images produits (DSC_XXXX.jpg / .png)
+├── Dockerfile
+├── docker-compose.yml
 └── manage.py
 ```
 
@@ -104,9 +121,12 @@ docker compose exec web python manage.py shell < scripts/setup_initial.py
 ### 4. Accès
 
 ```text
-http://IP_DU_SERVEUR:APP_PORT/
-http://IP_DU_SERVEUR:APP_PORT/admin/
+http://IP_DU_SERVEUR:APP_PORT/          # interface vendeur
+http://IP_DU_SERVEUR:APP_PORT/caisse/   # écran caisse
+http://IP_DU_SERVEUR:APP_PORT/admin/    # back-office
 ```
+
+Chaque conteneur `web` applique les migrations et `collectstatic` à son démarrage (`deploy/entrypoint.sh`). Le code et les gabarits sont copiés dans l'image : après une mise à jour, relancer `docker compose up -d --build`.
 
 Les volumes Docker persistants conservent :
 
@@ -120,7 +140,7 @@ Les volumes Docker persistants conservent :
 
 ### 1. Prérequis
 
-- Python 3.10+
+- Python 3.12+ (exigé par Django 6.0)
 - MySQL 8.0+
 - pip
 
@@ -139,10 +159,10 @@ source venv/bin/activate
 ### 3. Dépendances
 
 ```bash
-pip install django mysqlclient pillow gunicorn
-pip install django-crispy-forms crispy-bootstrap5
-pip install pandas xlrd openpyxl
+pip install -r requirements.txt
 ```
+
+> `requirements.txt` est encodé en UTF-16 (généré par `pip freeze` sous Windows). pip le lit sans problème, mais certains éditeurs ou outils l'affichent mal.
 
 ### 4. Base de données MySQL
 
@@ -174,10 +194,8 @@ export NIRGESCOM_IMAGES_DIR="$(pwd)/media/nirgescom"
 ### 6. Migrations et données initiales
 
 ```bash
-python manage.py makemigrations conseil_vente
 python manage.py migrate
 python manage.py createsuperuser
-mkdir -p conseil_vente/fixtures/
 python manage.py shell < scripts/setup_initial.py
 ```
 
@@ -187,14 +205,11 @@ python manage.py shell < scripts/setup_initial.py
 # Développement
 python manage.py runserver 0.0.0.0:8000
 
-# Production (Ubuntu)
-python manage.py collectstatic --noinput
-gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
-
-# Production (Windows)
-pip install waitress
-waitress-serve --port=8000 config.wsgi:application
+# Tests (base MySQL : l'utilisateur doit pouvoir créer une base de test)
+python manage.py test conseil_vente
 ```
+
+En production, utiliser Docker Compose (section précédente).
 
 ---
 
@@ -208,7 +223,19 @@ L'import se fait depuis l'interface admin, sans ligne de commande :
 4. Uploader optionnellement le fichier `sous_fam_JD_parfumerie.csv`
 5. Vérifier le bilan
 
-L'import est **idempotent** : relancer plusieurs fois ne crée pas de doublons. La clé de correspondance est la référence Nirgescom de chaque article (`ref_nirgescom`).
+L'import tourne en arrière-plan : la page **Imports catalogue** affiche sa progression puis son bilan (erreurs comprises).
+
+L'import est **idempotent** : relancer plusieurs fois ne crée pas de doublons. La clé de correspondance est la référence Nirgescom de chaque article (`ref_nirgescom`, sans le `-` final).
+
+En ligne de commande :
+
+```bash
+python manage.py import_catalogue --fichier=catalogue.xls [--fichier-sf=sous_familles.csv]
+```
+
+> **Attention** : la commande supprime les fichiers d'entrée à la fin (elle est prévue pour des fichiers temporaires). Lui passer une copie.
+
+Les familles sont pour l'instant déduites de la table provisoire `FAMILLES_PROVISOIRES` de `scripts/import_nirgescom.py`.
 
 ### Gestion des images produits
 
@@ -268,8 +295,35 @@ Cette action est préférable à la sélection manuelle de milliers de lignes.
 | **Responsable catalogue** | Familles, sous-familles, articles, imports |
 | **Responsable commercial** | Problématiques, recommandations, statistiques |
 | **Vendeur** | Interface vendeur uniquement — pas d'accès admin |
+| **Caissière** | Écran caisse uniquement : impression et encaissement des bons |
 
 Les comptes vendeurs génériques sont créés automatiquement par `setup_initial.py` avec le mot de passe temporaire `JD2026!` — **à changer immédiatement**.
+
+### Droits sur les produits indisponibles
+
+Les droits **Peut retirer un produit indisponible** et **Peut remplacer un produit indisponible par un produit du catalogue** s'accordent utilisatrice par utilisatrice (ou via un groupe dédié), dans la fiche utilisateur de l'administration. Ils ne sont jamais donnés au groupe Vendeur. Les conseils concernés alimentent le rapport **Ruptures déclarées**.
+
+Le nombre de suggestions affichées par produit se règle dans **Paramètres** (vide = pas de limite).
+
+---
+
+## Points de vente
+
+Le point de vente actif est conservé dans la session :
+
+- **Vendeurs et caissières** : il vient de leur affectation active (**Affectations points de vente** dans l'administration). Sans affectation, ils arrivent sur une page « non affecté ».
+- **Staff et superusers** : ils choisissent le point de vente à la connexion.
+
+Une seule affectation active par utilisateur : une réaffectation clôt l'ancienne et garde l'historique.
+
+---
+
+## Caisse et bon de commande
+
+1. Le vendeur valide le conseil : un bon **en attente** apparaît sur l'écran caisse du même point de vente.
+2. La caissière l'imprime (statut **imprimé**), puis l'encaisse (statut **encaissé**).
+
+Le bon est un ticket pour l'imprimante à aiguilles Epson TM-U220. Il affiche le code de la classe (jamais son libellé) et les articles réellement vendus, remplacements compris. Un blanc d'environ 27 mm en tête de ticket est normal : c'est la distance entre le massicot et la tête d'impression, qu'une imprimante à aiguilles ne peut pas rattraper.
 
 ---
 
@@ -278,12 +332,12 @@ Les comptes vendeurs génériques sont créés automatiquement par `setup_initia
 Si la connexion au serveur est perdue en cours d'utilisation :
 
 - Un bandeau orange s'affiche indiquant la date des dernières données
-- Les recommandations déjà consultées restent accessibles depuis le cache navigateur
+- Les recommandations déjà consultées (suggestions comprises) restent accessibles depuis le `localStorage` du navigateur
+- Le catalogue de remplacement est lui aussi gardé en local pour les utilisatrices qui ont le droit de substitution
 - Les conseils validés hors ligne sont mis en file d'attente locale (`localStorage`)
 - La synchronisation s'effectue automatiquement à la reconnexion
 
-> Le mode hors ligne ne nécessite aucune configuration supplémentaire.
-> Le Service Worker est enregistré automatiquement au premier chargement.
+> Le mode hors ligne ne nécessite aucune configuration supplémentaire. C'est la page vendeur elle-même qui le gère : le Service Worker (`sw.js`) ne contrôle que les fichiers statiques.
 
 ---
 
@@ -291,12 +345,13 @@ Si la connexion au serveur est perdue en cours d'utilisation :
 
 | Variable | Fichier | Description |
 |---|---|---|
-| `NIRGESCOM_IMAGES_DIR` | `settings.py` | Chemin local vers les images produits |
-| `NIRGESCOM_IMAGES_URL` | `settings.py` | URL publique correspondante |
-| `NIRGESCOM_IMAGE_EXTENSIONS` | `settings.py` | Extensions testées (`.jpg`, `.JPG`, `.png`, `.PNG`) |
-| `PDV_PAR_USERNAME` | `middleware.py` | Mapping compte vendeur ↔ point de vente |
-| `DEBUG` | `settings.py` | `False` obligatoire en production |
-| `ALLOWED_HOSTS` | `settings.py` | Ajouter l'IP du serveur en production |
+| `NIRGESCOM_IMAGES_DIR` | `.env` | Chemin local vers les images produits |
+| `NIRGESCOM_IMAGES_URL` | `.env` | URL publique correspondante |
+| `NIRGESCOM_IMAGE_EXTENSIONS` | `settings.py` | Extensions testées (`.jpg`, `.png`, `.jpeg`, en minuscules et majuscules) |
+| `DJANGO_DEBUG` | `.env` | `False` obligatoire en production |
+| `DJANGO_ALLOWED_HOSTS` | `.env` | Ajouter l'IP ou le domaine du serveur en production |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | `.env` | URL d'accès complète (avec le port) |
+| `GUNICORN_WORKERS` / `GUNICORN_TIMEOUT` | `.env` | Réglages de Gunicorn |
 | `DJANGO_DATA_UPLOAD_MAX_NUMBER_FIELDS` | `.env` | Limite du nombre de champs POST autorisés |
 | `DJANGO_DATA_UPLOAD_MAX_NUMBER_FILES` | `.env` | Limite du nombre de fichiers uploadés dans une requête |
 
@@ -316,15 +371,20 @@ mysql -u jd_user -p jd_conseil_vente < sauvegarde_20260501.sql
 
 ## Documentation
 
-- `docs/Guide_Deploiement_JD_Conseil_Vente.docx` — Guide complet d'installation pas à pas
-- `docs/Guide_Entretien_Cadrage_JD_Conseil_Vente.docx` — Guide d'entretien de cadrage fonctionnel
+- `docs/Guide_Exploitation_JD_Conseil_Vente.docx` — Guide d'exploitation (administration, vendeurs, caisse)
+
+Le texte du guide se modifie dans `scripts/contenu_guide.py` et les captures dans `docs/images/`. Pour régénérer le fichier Word (nécessite `python-docx` et `Pillow`) :
+
+```bash
+python scripts/generer_guide_docx.py
+```
 
 ---
 
 ## Développement
 
 **Auteur :** KENGNE Arnold Rodrigue — Assistant SI, JD Cosmetics SARL  
-**Période :** Mai – Juillet 2026  
+**Période :** Mai – Décembre 2026  
 **Contexte :** Objectif 9 (Obj9) — CDC DCR2, échéance 30/06/2026
 
 ---
@@ -336,9 +396,12 @@ mysql -u jd_user -p jd_conseil_vente < sauvegarde_20260501.sql
 - [x] Back-office Django Admin avec gestion des rôles
 - [x] Interface vendeur (PWA, mode hors ligne)
 - [x] Traçabilité des conseils par point de vente
-- [x] Guide de déploiement
+- [x] Guide d'exploitation
+- [x] Envoi des bons en caisse et écran caissière
+- [x] Retrait et remplacement des produits indisponibles
+- [x] Bon de commande au format ticket (Epson TM-U220)
 - [ ] Configuration des recommandations (données métier à saisir)
-- [ ] Tests en boutique (recette fonctionnelle)
+- [ ] Tests en boutique (recette fonctionnelle) — en cours
+- [ ] Familles définitives Nirgescom (remplacer `FAMILLES_PROVISOIRES`)
 - [ ] Déploiement serveur central multi-boutiques (Phase 2)
 - [ ] Comptes nominatifs vendeurs (Phase 2)
-"# sales_advisory" 
